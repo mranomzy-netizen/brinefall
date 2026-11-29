@@ -51,23 +51,15 @@ network request. Every reference is a path inside `game/` or a `data:` URI.
 
 ```
 game/
-  index.html            canvas, HUD mount, module entry (<script type="module" src="./src/main.js">)
-  src/
-    main.js             boots the canvas, owns the fixed-step loop and the ?shot= dispatch
-    config.js           constants, block table, palette, tuning values
-    random.js           seeded PRNG (mulberry32) and seed parsing
-    world.js            block grid: bounds, get/set, neighbour queries, sector dirty flags
-    generator.js        builds both islands from a seed (pure and deterministic)
-    physics.js          AABB body vs. grid collision, gravity sign, sub-stepping
-    player.js           player body, movement intent, flip cooldown, carry state
-    rules.js            mine/place legality, seed growth, edge crumbling
-    game.js             run state machine (title, play, win, fall), score, timer, restart
-    input.js            keyboard/mouse to intents, pointer to grid cell
-    render.js           world, player, particles, glow pass on the 2D canvas
-    hud.js              HUD, gravity indicator, title/win/fall screens
-    shots.js            stages ?shot=start|play|end for a seed
-screenshots/            3 or 4 real browser JPEGs (section 6)
-shots.json              the scene behind each screenshot
+  index.html            full-viewport canvas, HUD mount, title/end screens, entry (./main.js)
+  main.js               boot, run rules, fixed-step loop, ?shot= staging, window.__shotReady
+  world.js              block table, seeded PRNG, both islands, growth, anchoring, crumbling
+  player.js             body, gravity-relative movement, AABB collision, flip, reach
+  input.js              keyboard and pointer, reported as one intent per step
+  render.js             sky, brine, blocks, sprouts, debris and player on the 2D canvas
+  hud.js                HUD, gravity indicator, inventory, title/win/fall screens
+screenshots/            3 or 4 real browser JPEGs (section 6, not captured yet)
+shots.json              the scene behind each screenshot (not written yet)
 main.ts                 hands the entry in: copies game/ and screenshots/, writes dossier.json
 serve.ts                dev-only static server for game/
 vendor/makefun-game.ts  the kit's dossier library, byte-identical, never edited
@@ -79,8 +71,10 @@ Layout rules:
   declarations, not the code.
 - No external libraries. If one ever becomes necessary it goes in as `game/vendor/<name>.min.js`
   and nowhere else; nothing else lives under `vendor/`.
-- Simulation modules (`world`, `generator`, `physics`, `player`, `rules`, `game`) never touch the
-  DOM. Only `render`, `hud`, `input` and `main` read or write browser state.
+- Simulation modules (`world`, `player`) never touch the DOM. Only `render`, `hud`, `input` and
+  `main` read or write browser state; `main` owns the run state and passes plain objects around.
+- `world.js` also holds the constants the other modules import, so there is exactly one block table
+  and one set of tuning values.
 - One game object, created and owned by `main.js`; modules exchange plain data. The only global is
   `window.__shotReady`.
 
@@ -183,7 +177,7 @@ version of the seeded world. Play: world and HUD. Win/Fall: stats, one-line caus
   screen with its cause. Pick the variant on purpose so the shot shows a real outcome.
 - `seed=N` fixes the world; without it the seed is a fixed default, never random.
 
-Staging reuses the real rules: `shots.js` resets to the seed, sets the mode, then feeds synthetic
+Staging reuses the real rules: `main.js` resets to the seed, sets the mode, then feeds synthetic
 intents through the same step function the game uses. No scene may skip physics, growth or
 crumbling to fake a frame.
 
@@ -255,7 +249,7 @@ Before a commit that touches `game/`, `screenshots/`, `main.ts` or `vendor/`:
 2. Check `out/dossier.json` exists and is plausible: a Game block with Source files, Vendored files
    (none, or the vendored `*.min.js`), Assets and Totals, then the sources — `index.html` first,
    the modules in load order, then the rest.
-3. Confirm the dossier lists every module under `game/src/` and none of the dev-only files.
+3. Confirm the dossier lists every module under `game/` and none of the dev-only files.
 4. Confirm `out/` holds `game/` and `screenshots/` with no extra files, and that the total is far
    below the 64 MiB and 1,000-entry caps.
 
@@ -291,7 +285,7 @@ The simulation must stay bounded and recoverable in every one of these cases.
 - **Out of bounds.** A body, particle, debris block or dropped item outside the grid is clamped or
   despawned, never integrated against a missing cell. `world.get` outside the grid returns solid
   void (`core`-like) for collision and air for queries, consistently, in one helper — no ad-hoc
-  bounds checks scattered through `physics.js`.
+  bounds checks scattered through `player.js`.
 - **Top and bottom edges.** Both are open sky. A player passing beyond either edge falls: the run
   ends as a fall, one frame after crossing, with the cause named. With gravity up, the top edge is
   the fall hazard; with gravity down, the bottom is. Never trap the player between the canvas
@@ -309,7 +303,7 @@ The simulation must stay bounded and recoverable in every one of these cases.
   whose salt-moss support is destroyed mid-growth still matures at its own cell — it is anchored
   once planted, and that predictability is the point.
 - **Determinism.** The simulation never calls `Math.random`, `Date.now` or anything else
-  wall-clock. All randomness comes from the seeded PRNG in `random.js`, and the step count is the
+  wall-clock. All randomness comes from the seeded PRNG in `world.js`, and the step count is the
   only clock. Shot staging must reach the same frame on the same seed and build, or the screenshots
   stop matching the code.
 - **Input edge cases.** Mouse leaving the canvas clears the target; right-click does not open a
