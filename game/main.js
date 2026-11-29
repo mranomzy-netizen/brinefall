@@ -14,6 +14,7 @@ import { Player, PLAYER } from './player.js';
 import { Input } from './input.js';
 import { Hud } from './hud.js';
 import { Renderer } from './render.js';
+import { Sfx } from './audio.js';
 
 const STEP = 1 / 60;
 const SLOT_COUNT = 3;
@@ -24,6 +25,9 @@ const shotParam = params.get('shot');
 const shotName = shotParam === 'start' || shotParam === 'play' || shotParam === 'end' ? shotParam : null;
 const parsedSeed = Number.parseInt(params.get('seed') ?? '', 10);
 const seedValue = Number.isFinite(parsedSeed) ? Math.abs(parsedSeed) % 1000000 : 7;
+
+const sfx = new Sfx();
+if (shotName) sfx.mute();
 
 const canvas = document.getElementById('stage');
 const renderer = new Renderer(canvas);
@@ -50,6 +54,7 @@ const state = {
   mineKey: -1,
   mineProgress: 0,
   target: null,
+  nearAnchor: false,
   frozen: false,
   snapCam: true,
 };
@@ -97,6 +102,7 @@ function resetRun(seed, announce = false) {
   state.mineProgress = 0;
   state.warn = 0;
   state.target = null;
+  state.nearAnchor = false;
   state.snapCam = true;
   renderer.particles.length = 0;
   renderer.pulse = 0;
@@ -112,6 +118,7 @@ function finish(mode, cause) {
   state.mineKey = -1;
   state.mineProgress = 0;
   state.target = null;
+  if (!quiet) sfx.play(mode === 'win' ? 'win' : 'loss');
   hud.showEnd(mode, {
     cause: state.cause,
     elapsed: state.elapsed,
@@ -131,6 +138,7 @@ function tryFlip() {
   state.gravity = player.gravity;
   state.flip = PLAYER.flipCooldown;
   renderer.pulse = 1;
+  if (!quiet) sfx.play('flip');
   say(player.gravity < 0 ? 'Gravity up' : 'Gravity down');
   return true;
 }
@@ -139,6 +147,12 @@ function tryPlace(target) {
   if (!target || !inReach(target)) return false;
   const x = target.x;
   const y = target.y;
+
+  // A block in the body would push the player through geometry or wedge them in.
+  if (player.overlapsCell(x, y)) {
+    say('Too close to place');
+    return false;
+  }
 
   if (state.slot === 1) {
     if (state.inv.shale <= 0) {
@@ -151,6 +165,7 @@ function tryPlace(target) {
     }
     state.inv.shale -= 1;
     state.placed += 1;
+    if (!quiet) sfx.play('place');
     say('Shale placed');
     return true;
   }
@@ -166,11 +181,12 @@ function tryPlace(target) {
     }
     state.inv.seed -= 1;
     state.placed += 1;
+    if (!quiet) sfx.play('plant');
     say('Seed planted');
     return true;
   }
 
-  say('Lumen belongs at the anchor');
+  say('Press E at the anchor to deposit');
   return false;
 }
 
@@ -201,20 +217,30 @@ function handleMining(dt, target) {
   const kind = YIELD[mined];
   state.inv[kind] = Math.min(99, state.inv[kind] + 1);
   state.mined += 1;
+  if (!quiet) sfx.play('mine');
   if (kind === 'lumen') say('Lumen +1');
   else if (kind === 'seed') say('Seed +1');
   else say('Shale +1');
 }
 
-function deliverLumen() {
-  if (state.inv.lumen <= 0) return;
+function nearAnchor() {
   const anchor = world.anchor;
   const dx = player.x - anchor.x;
   const dy = player.y - anchor.y;
-  if (dx * dx + dy * dy > DELIVER_RANGE * DELIVER_RANGE) return;
+  return dx * dx + dy * dy <= DELIVER_RANGE * DELIVER_RANGE;
+}
+
+/** Depositing is an explicit E press at the anchor, not an automatic pickup. */
+function deliverLumen() {
+  if (!nearAnchor()) return;
+  if (state.inv.lumen <= 0) {
+    say('Bring lumen to the anchor');
+    return;
+  }
   state.inv.lumen -= 1;
   state.charge += 1;
   renderer.pulse = Math.max(renderer.pulse, 0.6);
+  if (!quiet) sfx.play('deliver');
   if (state.charge >= state.goal) {
     finish('win');
     return;
@@ -229,7 +255,8 @@ function updateTarget(target) {
   let kind = 'blocked';
   if (isMineableType(type)) kind = 'mine';
   else if (type === T.AIR) {
-    if (state.slot === 2 && world.touchesMoss(target.x, target.y)) kind = 'seed';
+    if (state.slot !== 3 && player.overlapsCell(target.x, target.y)) kind = 'blocked';
+    else if (state.slot === 2 && world.touchesMoss(target.x, target.y)) kind = 'seed';
     else if (state.slot === 1 && world.touchesSolid(target.x, target.y)) kind = 'place';
   }
   state.target = { x: target.x, y: target.y, kind };
@@ -247,12 +274,16 @@ function checkOutcome() {
 
 function drainEvents() {
   for (const event of world.events) {
-    if (event.kind === 'crumbled') {
-      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, event.block, 12);
+    if (event.kind === 'crumbling') {
+      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, event.block, 5);
+      if (!quiet) sfx.play('crumble');
+    } else if (event.kind === 'crumbled') {
+      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, event.block, 18);
     } else if (event.kind === 'mined') {
       renderer.spawnBurst(event.x + 0.5, event.y + 0.5, event.block, 9);
     } else if (event.kind === 'grown') {
-      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, T.GROWN, 6);
+      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, T.GROWN, 10);
+      if (!quiet) sfx.play('grow');
     }
   }
   world.events.length = 0;
@@ -264,12 +295,14 @@ function stepSim(dt, intent) {
   state.tick += 1;
 
   if (intent.restart) {
+    if (!quiet) sfx.unlock();
     resetRun(state.seed, true);
     return;
   }
 
   if (state.mode === 'title') {
     if (intent.start) {
+      if (!quiet) sfx.unlock();
       resetRun(state.seed, true);
       return;
     }
@@ -299,7 +332,8 @@ function stepSim(dt, intent) {
     state.mineProgress = 0;
   }
   if (intent.place) tryPlace(intent.target);
-  deliverLumen();
+  state.nearAnchor = nearAnchor();
+  if (intent.deliver) deliverLumen();
 
   world.update(dt, player.supportCells(), { x: player.x, y: player.y });
   drainEvents();
@@ -436,6 +470,7 @@ function stageEnd() {
 
 function stageShot(name) {
   quiet = true;
+  sfx.mute();
   if (name === 'start') stageStart();
   else if (name === 'play') stagePlay();
   else stageEnd();

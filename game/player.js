@@ -88,6 +88,16 @@ export class Player {
     return false;
   }
 
+  /** True when a grid cell intersects the body's AABB (touching edges do not count). */
+  overlapsCell(cx, cy) {
+    return (
+      cx < this.right - EPS &&
+      cx + 1 > this.left + EPS &&
+      cy < this.bottom - EPS &&
+      cy + 1 > this.top + EPS
+    );
+  }
+
   /** The cells the body overlaps plus one ring around them. */
   supportCells() {
     const cells = new Set();

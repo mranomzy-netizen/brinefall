@@ -1,6 +1,6 @@
 // Brinefall — the 2D canvas renderer. Reads the world and the run state; never mutates them.
 
-import { T, WORLD_W, WORLD_H, BRINE_TOP, hash2 } from './world.js';
+import { T, WORLD_W, WORLD_H, BRINE_TOP, CRUMBLE_TIME, hash2 } from './world.js';
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -266,9 +266,11 @@ export class Renderer {
       for (let x = x0; x <= x1; x++) {
         const type = world.get(x, y);
         if (type === T.AIR || type === T.BRINE) continue;
-        const shake = world.crumble.has(y * WORLD_W + x)
-          ? Math.sin(state.tick * 0.85 + hash2(x, y, 2) * 9) * 1.6 * (s / 32)
-          : 0;
+        const warning = world.crumble.get(y * WORLD_W + x);
+        const urgency = warning === undefined ? 0 : clamp(1 - warning / CRUMBLE_TIME, 0, 1);
+        const shake = warning === undefined
+          ? 0
+          : Math.sin(state.tick * 0.85 + hash2(x, y, 2) * 9) * (1.2 + urgency * 1.8) * (s / 32);
         const px = x * s + shake;
         const py = y * s + shake * 0.35;
         const h = hash2(x, y, 3);
@@ -421,15 +423,26 @@ export class Renderer {
 
   drawStress(px, py, s, seconds) {
     const ctx = this.ctx;
-    const urgency = clamp(1 - seconds / 3.2, 0, 1);
-    ctx.strokeStyle = 'rgba(255,140,100,' + (0.18 + urgency * 0.5).toFixed(3) + ')';
-    ctx.lineWidth = Math.max(1, s * 0.05);
+    const urgency = clamp(1 - seconds / CRUMBLE_TIME, 0, 1);
+    const alpha = (0.25 + urgency * 0.6).toFixed(3);
+
+    // A whole-cell warning outline reads at contact-sheet scale, not just a hairline crack.
+    ctx.strokeStyle = 'rgba(255,138,96,' + alpha + ')';
+    ctx.lineWidth = Math.max(1.2, s * (0.05 + urgency * 0.035));
+    ctx.strokeRect(px + s * 0.08, py + s * 0.08, s * 0.84, s * 0.84);
+
     ctx.beginPath();
     ctx.moveTo(px + s * 0.24, py + s * 0.1);
     ctx.lineTo(px + s * 0.42, py + s * 0.44);
     ctx.lineTo(px + s * 0.3, py + s * 0.66);
     ctx.lineTo(px + s * 0.52, py + s * 0.92);
     ctx.stroke();
+
+    // The pulse tightens as the timer runs out.
+    ctx.fillStyle = 'rgba(255,196,120,' + (0.4 + urgency * 0.55).toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.arc(px + s * 0.79, py + s * 0.21, s * (0.05 + urgency * 0.05), 0, Math.PI * 2);
+    ctx.fill();
   }
 
   drawCracks(px, py, s, progress) {

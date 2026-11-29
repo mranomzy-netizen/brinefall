@@ -28,7 +28,7 @@ export const GROW_TIME = 1.2;
 export const CRUMBLE_TIME = 3.4;
 export const MAX_GROWING_PER_ISLAND = 12;
 export const MAX_CRUMBLE_PER_STEP = 2;
-export const MAX_ACTIVE_CRUMBLE = 5;
+export const MAX_ACTIVE_CRUMBLE = 8;
 export const CRUMBLE_FOCUS_RADIUS = 18;
 
 export const isSolidType = (type) => SOLID[type] === true;
@@ -168,13 +168,18 @@ export class World {
     this.spawn = { x: rcx + 0.5, y: rootSurface - 0.55 };
     this.anchor = { x: rcx + 0.5, y: rootSurface - 0.5 };
 
-    // Lumen in the rooted shell, near the surface.
-    for (const lx of [30, 41, 56, 68]) {
+    // Only one lumen in the rooted shell: the other seven must be carried down
+    // from the hanging island, so the gravity flip is the route to the beacon.
+    // The stream of rng() calls stays the same as the four-lumen layout so the
+    // rest of the world is unchanged for a given seed.
+    const rootLumenXs = [30, 41, 56, 68];
+    for (let i = 0; i < rootLumenXs.length; i++) {
+      const lx = rootLumenXs[i];
       const jitter = Math.round(rng() * 2);
       for (let y = rootSurface - 1; y < rootSurface + 5; y++) {
         const x = lx + jitter;
         if (this.get(x, y) === T.SHALE) {
-          this.set(x, y, T.LUMEN);
+          if (i === 1) this.set(x, y, T.LUMEN);
           break;
         }
       }
@@ -292,6 +297,7 @@ export class World {
     if (this.growingOn(this.islandOf(y)) >= MAX_GROWING_PER_ISLAND) return false;
     this.cells[index] = T.SEED;
     this.grow.set(index, GROW_TIME);
+    this.recomputeAnchors();
     return true;
   }
 
@@ -393,6 +399,7 @@ export class World {
       this.grow.delete(index);
       if (this.cells[index] === T.SEED) {
         this.cells[index] = T.GROWN;
+        this.recomputeAnchors();
         const x = index % WORLD_W;
         const y = (index / WORLD_W) | 0;
         this.events.push({ kind: 'grown', x, y, block: T.GROWN });
@@ -449,15 +456,21 @@ export class World {
       removed++;
     }
 
+    const warn = (index) => {
+      this.crumble.set(index, CRUMBLE_TIME);
+      const x = index % WORLD_W;
+      const y = (index / WORLD_W) | 0;
+      this.events.push({ kind: 'crumbling', x, y, block: this.cells[index] });
+    };
     let budget = MAX_ACTIVE_CRUMBLE - this.crumble.size;
     for (const index of near) {
       if (budget <= 0) break;
-      this.crumble.set(index, CRUMBLE_TIME);
+      warn(index);
       budget--;
     }
     for (const index of far) {
       if (budget <= 0) break;
-      this.crumble.set(index, CRUMBLE_TIME);
+      warn(index);
       budget--;
     }
 

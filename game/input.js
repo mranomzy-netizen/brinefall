@@ -5,6 +5,7 @@ const MOVE_LEFT = new Set(['KeyA', 'ArrowLeft']);
 const MOVE_RIGHT = new Set(['KeyD', 'ArrowRight']);
 const JUMP = new Set(['Space', 'KeyW', 'ArrowUp']);
 const FLIP = new Set(['KeyF', 'ShiftLeft', 'ShiftRight']);
+const DELIVER = new Set(['KeyE']);
 const SLOTS = { Digit1: 1, Digit2: 2, Digit3: 3, Numpad1: 1, Numpad2: 2, Numpad3: 3 };
 
 export class Input {
@@ -29,6 +30,7 @@ export class Input {
       this.held.add(code);
       if (JUMP.has(code)) this.pressed.add('jump');
       if (FLIP.has(code)) this.pressed.add('flip');
+      if (DELIVER.has(code)) this.pressed.add('deliver');
       if (code === 'KeyR') this.pressed.add('restart');
       if (code === 'Enter' || code === 'NumpadEnter') this.pressed.add('start');
       if (SLOTS[code]) this.pressed.add('slot:' + SLOTS[code]);
@@ -105,6 +107,7 @@ export class Input {
       move: move < 0 ? -1 : move > 0 ? 1 : 0,
       jump: this.pressed.has('jump'),
       flip: this.pressed.has('flip'),
+      deliver: this.pressed.has('deliver'),
       restart: this.pressed.has('restart'),
       start: this.pressed.has('start'),
       slot,

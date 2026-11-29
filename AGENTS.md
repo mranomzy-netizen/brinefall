@@ -19,7 +19,7 @@ is air.
 
 **Brinefall** is a 2D canvas block sandbox set in one vertical slice of a drowned sky: a rooted
 island near the bottom, an upside-down island hanging from the top, and brine-fog between them. A
-run lasts two or three minutes and ends in a win or a fall.
+run is untimed and ends in a win or a fall.
 
 Three genre rules are bent into one mechanic, not three decorations:
 
@@ -35,8 +35,8 @@ Three genre rules are bent into one mechanic, not three decorations:
    gives way.
 
 The loop: flip up, mine lumen from the hanging island's shell, plant seeds to bridge and extend,
-flip back before the edge collapses under you, and carry lumen to the anchor at the rooted island.
-Lumen lights the beacon; the beacon is the win; brine and open sky are the fall.
+flip back before the edge collapses under you, and press `E` at the anchor on the rooted island to
+deposit each lumen. The beacon is the win; brine and open sky are the fall.
 
 Tone: cold salt, bioluminescence, leaking sky. Original names, blocks, palette and sound only —
 nothing borrowed from Minecraft or any other game.
@@ -57,9 +57,10 @@ game/
   player.js             body, gravity-relative movement, AABB collision, flip, reach
   input.js              keyboard and pointer, reported as one intent per step
   render.js             sky, brine, blocks, sprouts, debris and player on the 2D canvas
-  hud.js                HUD, gravity indicator, inventory, title/win/fall screens
-screenshots/            3 or 4 real browser JPEGs (section 6, not captured yet)
-shots.json              the scene behind each screenshot (not written yet)
+  hud.js                DOM HUD, gravity indicator, inventory, deposit prompt and overlay screens
+  audio.js              zero-asset WebAudio cues; no-op in headless and ?shot runs
+screenshots/            3 real browser JPEGs (section 6)
+shots.json              the scene behind each screenshot, in cover order
 main.ts                 hands the entry in: copies game/ and screenshots/, writes dossier.json
 serve.ts                dev-only static server for game/
 vendor/makefun-game.ts  the kit's dossier library, byte-identical, never edited
@@ -89,24 +90,24 @@ gravity is. Outside the grid is void. The camera follows the player with a clamp
 **Gravity flip.**
 
 - One world gravity sign, `+1` down or `-1` up, owned by the run and mirrored in the HUD.
-- Flip on `F`/`Shift` when the `0.35 s` cooldown has expired and the player is not inside a solid
-  cell. Confirm it with a screen pulse and an HUD colour shift.
+- Flip on `F`/`Shift` when the `PLAYER.flipCooldown` (`0.36 s`) has expired and the player is not
+  inside a solid cell. Confirm it with a screen pulse, a gravity arrow shift and a sound cue.
 - Gravity accelerates the player along `sign` to a capped terminal velocity. Jump pushes opposite
   gravity, with the same coyote time and jump buffer in both orientations.
-- Gravity is the world's: loose debris, particles and dropped lumen follow it, and unanchored
-  blocks that give way fall along it. Placed and grown blocks are static and never fall.
+- Gravity is the world's: particles follow it. Blocks that give way are removed with a debris
+  burst; placed and grown blocks are static and never fall.
 - The flip is symmetric — same keys, same jump, same feel. There is no inverted-controls penalty,
   and no flip charge to ration: the difficulty is the world, not the button.
 
 **Seed growth.**
 
 - A seed may be placed only into an empty cell adjacent to salt-moss, and only from carried seeds.
-- A planted seed runs `GROW_TICKS` (about 1.2 s) as a visible, pass-through sprout. Mining it
+- A planted seed runs `GROW_TIME` (1.2 s) as a visible, pass-through sprout. Mining it
   cancels growth and returns the seed.
 - On maturity it becomes a solid `grown` block at that cell: mineable, and equal to any solid for
   support. Growth never overwrites a solid cell and never triggers inside the player.
-- Growth is strictly local — one seed, one block, no spread. `MAX_GROWING` caps concurrent sprouts
-  per island so the world cannot be flooded.
+- Growth is strictly local — one seed, one block, no spread. `MAX_GROWING_PER_ISLAND` (12) caps
+  concurrent sprouts on each island so the world cannot be flooded.
 - Mining a grown block returns one seed, making a kept platform slowly renewable. That is the
   intended economy, not an exploit.
 
@@ -114,12 +115,15 @@ gravity is. Outside the grid is void. The camera follows the player with a clamp
 
 - Each island has a `core` at its centre. Every other block is anchored (connected to the core
   through solid four-neighbour chains) or unanchored.
-- An unanchored block with an empty horizontal neighbour is a rim block: it starts a
-  `CRUMBLE_TICKS` timer, shakes visibly, then falls as debris and is removed.
+- An unanchored block with any open face is a rim block; an anchored one needs an open horizontal
+  face and an open vertical face. It starts a `CRUMBLE_TIME` (3.4 s) timer, shakes with a whole-cell
+  warning outline, then is removed with a debris burst.
 - Re-anchoring resets the timer. Rebuilding under a rim before it expires saves it — that is what
-  makes fast planting feel good.
+  makes fast planting feel good. Grown and placed blocks are re-anchored when they are created, so
+  a bridge tied back to a core never crumbles.
 - A block the player is standing on or directly under never crumbles on the tick the player enters
-  it; the timer is always at least `CRUMBLE_TICKS` and the shake is the warning.
+  it; the timer is at least `CRUMBLE_TIME`, `MAX_ACTIVE_CRUMBLE` (8) blocks warn at once, and at most
+  `MAX_CRUMBLE_PER_STEP` (2) let go per step.
 - Erosion moves from rim inward and stops at anchored mass, so islands wear away during a run but
   never dissolve.
 
@@ -129,17 +133,20 @@ gravity is. Outside the grid is void. The camera follows the player with a clamp
   takes a per-block hardness time with a crack overlay.
 - Right mouse places the selected carried block into an empty targeted cell within `REACH` that
   does not overlap the player and touches a solid neighbour. Seeds follow the salt-moss rule.
-- Mined blocks go to a one-row inventory shown in the HUD; number keys and the wheel select a slot.
+- Mined blocks go to a one-row inventory shown in the HUD; number keys `1`–`3` and the wheel select
+  a slot. A target that overlaps the player's body is never placed into.
 - `core` is never mineable. Brine is a region, not a block: it cannot be placed or mined.
 
 **Win and fall.**
 
-- Lumen mined on the hanging island is carried in the inventory. Delivering it to the anchor at the
-  rooted island's core adds beacon charge.
+- Lumen is carried in the inventory. Only one starts in the rooted shell; the other seven must be
+  mined above and carried down. Press `E` within `DELIVER_RANGE` of the anchor at the rooted island's
+  core to deposit one lumen; a HUD prompt appears when the action is available.
 - **Win:** charge reaches `LUMEN_GOAL` (8). The win screen shows time, lumen, blocks placed, and
   restart.
-- **Fall:** touching brine, leaving the world through either open edge, or being crushed by falling
-  debris. The fall screen names the cause, with the same stats and restart.
+- **Fall:** touching brine or leaving the world through either open edge. Falling debris is only a
+  visual burst; it does not damage the player. The fall screen names the cause, with the same stats
+  and restart.
 - Restart returns to a fresh run on the same seed; `R` restarts from either end screen. No dead
   ends, no soft locks: every state has a way forward.
 
@@ -152,17 +159,19 @@ gravity is. Outside the grid is void. The camera follows the player with a clamp
 | `F` or `Shift` | flip gravity |
 | Left mouse | mine the targeted cell |
 | Right mouse | place the selected block |
-| `1`–`5`, wheel | select inventory slot |
+| `E` | deposit lumen when near the anchor |
+| `1`–`3`, wheel | select inventory slot |
 | `R` | restart (any time, and from win/fall) |
 | `Enter` or click | start from the title |
 
 The pointer maps through the camera to a grid cell, and the targeted cell is outlined, so mining
 and placing always act where the cursor is.
 
-**HUD.** Top-left: `Lumen n/8` and the run timer. Bottom-left: inventory row with counts and the
-selected slot. Top-right: gravity arrow pointing along gravity, plus a seed counter. Centre:
-short transient messages ("Lumen +1", "Edge giving way", "Beacon lit"). Drawn at a fixed logical
-resolution in `hud.js` and scaled to the canvas so it stays legible in screenshots.
+**HUD.** Top-left: `Lumen n/8`, the run timer, an edge-warning line and a deposit prompt. Bottom-left:
+inventory row with counts and the selected slot. Top-right: gravity arrow pointing along gravity,
+plus a seed counter. Centre: short transient messages ("Lumen +1", "Edge giving way"). It is a DOM
+overlay styled in `index.html` and updated in `hud.js`; the canvas world stays at a fixed logical
+scale so screenshots remain legible.
 
 **Screens.** Title: name, one-line premise, control hint, "Press Enter", over a live drifting
 version of the seeded world. Play: world and HUD. Win/Fall: stats, one-line cause, restart.
@@ -211,10 +220,9 @@ the cover and carries the most weight with the judge.
 
 | File | Scene | What it must show |
 | --- | --- | --- |
-| `1-cover.jpg` | `?shot=play&seed=7` | The twist at work and the game at its best: player on the hanging island's underside mid-flip, growing seeds and a grown bridge, crumbling rim, HUD with partial lumen |
+| `1-cover.jpg` | `?shot=play&seed=7` | The cover: the twist at work, player on the hanging island's underside mid-flip, growing seeds and a grown bridge, crumbling rim, carried lumen in the HUD |
 | `2-title.jpg` | `?shot=start&seed=7` | Brinefall's title, premise line, control hint |
-| `3-build.jpg` | `?shot=play&seed=12` | An outward build: a platform of grown blocks, a rim visibly giving way, several block kinds |
-| `4-end.jpg` | `?shot=end&seed=7` | A real outcome — beacon win, or a fall with its cause — and stats |
+| `3-end.jpg` | `?shot=end&seed=7` | A real outcome — a fall with its cause — and stats |
 
 Rules for capture:
 
@@ -282,10 +290,9 @@ The entry is only valid if its Freebuff recording is clean. These are hard rules
 
 The simulation must stay bounded and recoverable in every one of these cases.
 
-- **Out of bounds.** A body, particle, debris block or dropped item outside the grid is clamped or
-  despawned, never integrated against a missing cell. `world.get` outside the grid returns solid
-  void (`core`-like) for collision and air for queries, consistently, in one helper — no ad-hoc
-  bounds checks scattered through `player.js`.
+- **Out of bounds.** A body, particle or debris burst outside the grid is despawned, never
+  integrated against a missing cell. `world.get` outside the grid returns `AIR` for both collision
+  and queries, consistently, in one helper — no ad-hoc bounds checks scattered through `player.js`.
 - **Top and bottom edges.** Both are open sky. A player passing beyond either edge falls: the run
   ends as a fall, one frame after crossing, with the cause named. With gravity up, the top edge is
   the fall hazard; with gravity down, the bottom is. Never trap the player between the canvas
@@ -298,10 +305,10 @@ The simulation must stay bounded and recoverable in every one of these cases.
   crumble — a flood fill over solid cells, bounded by the grid. Never crumble `core`, a block the
   player is supported by this tick, or a block that just became anchored. Cap crumbles per tick so a
   large collapse does not stall the frame or empty an island instantly.
-- **Seed growth limits.** Cap concurrent sprouts per island (`MAX_GROWING`), never start growth in
-  an occupied cell or on the player's cells, cancel on mine, and refund exactly one seed. A seed
-  whose salt-moss support is destroyed mid-growth still matures at its own cell — it is anchored
-  once planted, and that predictability is the point.
+- **Seed growth limits.** Cap concurrent sprouts per island (`MAX_GROWING_PER_ISLAND`), never start
+  growth in an occupied cell or on the player's cells, cancel on mine, and refund exactly one seed.
+  A seed whose salt-moss support is destroyed mid-growth still matures at its own cell; anchoring is
+  recomputed on planting and on maturity, so a bridge connected to a core stays put.
 - **Determinism.** The simulation never calls `Math.random`, `Date.now` or anything else
   wall-clock. All randomness comes from the seeded PRNG in `world.js`, and the step count is the
   only clock. Shot staging must reach the same frame on the same seed and build, or the screenshots
@@ -318,7 +325,7 @@ Run in this order, and stop at the first failure.
 
 1. **Serve and play.** `node serve.ts`, open `http://localhost:8080` in desktop Chrome, and play:
    start from the title, walk, mine, place, plant, watch a seed grow, flip gravity, land on the
-   hanging island, see a rim crumble, deliver lumen, reach the win, and restart from the fall.
+   hanging island, see a rim crumble, deposit lumen with `E`, reach the win, and restart from the fall.
    Watch the console for errors — an empty console is part of "works".
 2. **Check the scenes.** Load `?shot=start&seed=7`, `?shot=play&seed=7`, `?shot=end&seed=7` and
    confirm `window.__shotReady` is true in each, then capture the screenshots per section 6.

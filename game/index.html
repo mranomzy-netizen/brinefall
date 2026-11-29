@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Brinefall</title>
+<link rel="icon" href="data:," />
 <style>
   :root {
     --ink: #04141a;
@@ -126,6 +127,17 @@
   }
 
   #warn.on { opacity: 1; animation: warn-pulse 900ms ease-in-out infinite; }
+
+  #deposit {
+    margin-top: 2px;
+    color: var(--lumen);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    opacity: 0;
+    transition: opacity 140ms ease;
+  }
+
+  #deposit.on { opacity: 1; animation: warn-pulse 1100ms ease-in-out infinite; }
 
   @keyframes warn-pulse {
     0%, 100% { opacity: 0.55; }
@@ -339,6 +351,7 @@
       <div class="stat"><span class="label">Lumen</span><span id="lumen" class="value">0/8</span></div>
       <div class="stat"><span class="label">Time</span><span id="timer" class="value">0:00</span></div>
       <div id="warn">Edge giving way</div>
+      <div id="deposit">Press E to deposit lumen</div>
     </div>
     <div class="hud-block hud-right">
       <div id="grav-row"><span id="grav-arrow">&#8595;</span><span id="grav-label">Gravity down</span></div>
@@ -362,6 +375,7 @@
         <div><span>Flip gravity</span><b>F / Shift</b></div>
         <div><span>Mine</span><b>Left mouse</b></div>
         <div><span>Place / plant</span><b>Right mouse</b></div>
+        <div><span>Deposit lumen</span><b>E at anchor</b></div>
         <div><span>Select block</span><b>1 2 3 / wheel</b></div>
         <div><span>Restart</span><b>R</b></div>
         <div><span>Goal</span><b>Light 8 lumen</b></div>

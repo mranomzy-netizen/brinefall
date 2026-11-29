@@ -19,6 +19,7 @@ export class Hud {
     this.timer = document.getElementById('timer');
     this.seeds = document.getElementById('seeds');
     this.warn = document.getElementById('warn');
+    this.deposit = document.getElementById('deposit');
     this.arrow = document.getElementById('grav-arrow');
     this.gravLabel = document.getElementById('grav-label');
     this.slotsRoot = document.getElementById('slots');
@@ -95,6 +96,12 @@ export class Hud {
         this.warn.textContent = warnText;
         last.warnText = warnText;
       }
+    }
+
+    const depositOn = state.mode === 'play' && state.nearAnchor === true && state.inv.lumen > 0;
+    if (last.deposit !== depositOn) {
+      this.deposit.classList.toggle('on', depositOn);
+      last.deposit = depositOn;
     }
 
     for (let i = 0; i < this.slots.length; i++) {
