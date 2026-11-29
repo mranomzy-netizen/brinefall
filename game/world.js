@@ -21,16 +21,6 @@ export const T = Object.freeze({
 const SOLID = [false, true, true, true, false, true, true, false];
 const MINEABLE = [false, false, true, true, true, true, true, false];
 
-export const BLOCK_NAME = {
-  1: 'core',
-  2: 'shale',
-  3: 'salt-moss',
-  4: 'seed',
-  5: 'grown',
-  6: 'lumen',
-  7: 'brine',
-};
-
 export const HARDNESS = { 2: 0.34, 3: 0.22, 4: 0.12, 5: 0.3, 6: 0.46 };
 export const YIELD = { 2: 'shale', 3: 'shale', 4: 'seed', 5: 'seed', 6: 'lumen' };
 

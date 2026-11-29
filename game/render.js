@@ -337,17 +337,17 @@ export class Renderer {
 
   drawGrown(px, py, s, h) {
     const ctx = this.ctx;
-    ctx.fillStyle = '#40685f';
+    ctx.fillStyle = '#4b8a79';
     ctx.fillRect(px, py, s + 0.6, s + 0.6);
-    ctx.fillStyle = 'rgba(185,240,216,' + (0.12 + h * 0.08).toFixed(3) + ')';
+    ctx.fillStyle = 'rgba(190,255,225,' + (0.05 + h * 0.06).toFixed(3) + ')';
     ctx.fillRect(px, py, s + 0.6, s + 0.6);
-    ctx.strokeStyle = 'rgba(190,255,224,0.35)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(px + s * 0.22, py + s * 0.22, s * 0.56, s * 0.56);
-    ctx.fillStyle = 'rgba(210,255,232,0.5)';
-    ctx.fillRect(px + s * 0.44, py + s * 0.44, s * 0.12, s * 0.12);
-    ctx.fillStyle = 'rgba(10,30,28,0.35)';
-    ctx.fillRect(px, py + s - 1.6, s + 0.6, 1.6);
+    ctx.fillStyle = 'rgba(216,255,238,0.26)';
+    ctx.fillRect(px, py, s + 0.6, s * 0.14);
+    ctx.fillStyle = 'rgba(8,32,28,0.38)';
+    ctx.fillRect(px, py + s * 0.86, s + 0.6, s * 0.14);
+    ctx.fillStyle = 'rgba(14,48,42,0.4)';
+    ctx.fillRect(px + s * 0.28, py + s * 0.4, s * 0.16, s * 0.16);
+    ctx.fillRect(px + s * 0.58, py + s * 0.58, s * 0.12, s * 0.12);
   }
 
   drawCore(px, py, s, t) {

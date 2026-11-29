@@ -32,7 +32,6 @@ export class Input {
       if (code === 'KeyR') this.pressed.add('restart');
       if (code === 'Enter' || code === 'NumpadEnter') this.pressed.add('start');
       if (SLOTS[code]) this.pressed.add('slot:' + SLOTS[code]);
-      if (code === 'KeyE') this.pressed.add('deliver');
     });
 
     window.addEventListener('keyup', (event) => {
@@ -108,7 +107,6 @@ export class Input {
       flip: this.pressed.has('flip'),
       restart: this.pressed.has('restart'),
       start: this.pressed.has('start'),
-      deliver: this.pressed.has('deliver'),
       slot,
       wheel: this.wheel,
       mine: this.pointer.left,
