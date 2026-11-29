@@ -55,10 +55,6 @@ const state = {
 };
 
 let quiet = false;
-const marks = [];
-function mark(tag) {
-  marks.push(tag + '|' + state.mode + '|' + player.x.toFixed(1) + ',' + player.y.toFixed(1) + ',' + player.gravity + ',' + state.tick);
-}
 
 // ------------------------------------------------------------------- utilities
 
@@ -385,7 +381,6 @@ function stagePlayRun() {
   player.reset(lumen ? lumen.x + 2 : world.spawn.x, 104);
   tryFlip();
   advance(190);
-  mark('landed');
 
   plantNearby(2, player.supportCells());
   advance(84);
@@ -409,20 +404,30 @@ function stagePlay() {
   renderer.snapTo(player.x, player.y - 1.5);
 }
 
+/** True when the player has open air under their feet, not a drip to stand on. */
+function clearDropBelow() {
+  const x = Math.floor(player.x);
+  const y = Math.floor(player.bottom) + 1;
+  return !world.solid(x, y) && !world.solid(x, y + 1) && !world.solid(x, y + 2);
+}
+
 function stageEnd() {
   stagePlayRun();
 
-  mark('preflip');
-  tryFlip();
-  mark('postflip');
-  advance(240);
-  mark('afterfall');
-
+  // Step clear of any drip, flip back down, then walk off the rooted rim.
   let guard = 0;
+  while (guard < 240 && !clearDropBelow()) {
+    advance(8, () => ({ move: 1 }));
+    guard += 8;
+  }
+
+  tryFlip();
+  advance(300);
+
+  guard = 0;
   while (state.mode === 'play' && guard < 900) {
     advance(4, () => ({ move: 1 }));
     guard += 4;
-    if (guard % 120 === 0) mark('walk' + guard);
   }
 
   state.frozen = true;
@@ -435,7 +440,6 @@ function stageShot(name) {
   else if (name === 'play') stagePlay();
   else stageEnd();
   quiet = false;
-  document.body.dataset.marks = marks.join(' ; ');
   hud.clearToasts();
   hud.sync(state);
 }
