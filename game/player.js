@@ -24,6 +24,10 @@ export const PLAYER = Object.freeze({
 
 const EPS = 1e-6;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const approach = (value, target, maxDelta) => {
+  if (value < target) return Math.min(target, value + maxDelta);
+  return Math.max(target, value - maxDelta);
+};
 
 export class Player {
   constructor() {
@@ -46,7 +50,6 @@ export class Player {
     this.walkPhase = 0;
     this.landT = 0;
     this.landImpact = 0;
-    this.stepTimer = 0;
     this.jumped = false;
     this.landed = false;
   }
@@ -76,13 +79,20 @@ export class Player {
     };
   }
 
+  /** The cells a body centred at (atX, atY) would touch, clipped to the grid. */
+  static rangeAt(atX, atY, width, height) {
+    return {
+      x0: Math.floor(atX - width / 2 + EPS),
+      x1: Math.floor(atX + width / 2 - EPS),
+      y0: Math.floor(atY - height / 2 + EPS),
+      y1: Math.floor(atY + height / 2 - EPS),
+    };
+  }
+
   overlapsSolid(world, atX = this.x, atY = this.y) {
-    const x0 = Math.floor(atX - this.width / 2 + EPS);
-    const x1 = Math.floor(atX + this.width / 2 - EPS);
-    const y0 = Math.floor(atY - this.height / 2 + EPS);
-    const y1 = Math.floor(atY + this.height / 2 - EPS);
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
+    const range = Player.rangeAt(atX, atY, this.width, this.height);
+    for (let y = range.y0; y <= range.y1; y++) {
+      for (let x = range.x0; x <= range.x1; x++) {
         if (world.solid(x, y)) return true;
       }
     }
@@ -114,26 +124,26 @@ export class Player {
   /** The cells the body overlaps plus one ring around them. */
   supportCells() {
     const cells = new Set();
-    const x0 = Math.floor(this.left) - 1;
-    const x1 = Math.floor(this.right) + 1;
-    const y0 = Math.floor(this.top) - 1;
-    const y1 = Math.floor(this.bottom) + 1;
-    for (let y = Math.max(0, y0); y <= Math.min(WORLD_H - 1, y1); y++) {
-      for (let x = Math.max(0, x0); x <= Math.min(WORLD_W - 1, x1); x++) {
+    const x0 = Math.max(0, Math.floor(this.left) - 1);
+    const x1 = Math.min(WORLD_W - 1, Math.floor(this.right) + 1);
+    const y0 = Math.max(0, Math.floor(this.top) - 1);
+    const y1 = Math.min(WORLD_H - 1, Math.floor(this.bottom) + 1);
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         cells.add(y * WORLD_W + x);
       }
     }
     return cells;
   }
 
-  distanceToCell(cx, cy) {
+  distanceSqToCell(cx, cy) {
     const dx = cx + 0.5 - this.x;
     const dy = cy + 0.5 - this.y;
-    return Math.sqrt(dx * dx + dy * dy);
+    return dx * dx + dy * dy;
   }
 
   canReach(cx, cy) {
-    return this.distanceToCell(cx, cy) <= PLAYER.reach;
+    return this.distanceSqToCell(cx, cy) <= PLAYER.reach * PLAYER.reach;
   }
 
   canFlip(world) {
@@ -164,8 +174,7 @@ export class Player {
     // Walk toward the requested speed; same rules on a floor or a ceiling.
     const target = (command.move || 0) * PLAYER.speed;
     const accel = this.grounded ? PLAYER.groundAccel : PLAYER.airAccel;
-    if (this.vx < target) this.vx = Math.min(target, this.vx + accel * dt);
-    else this.vx = Math.max(target, this.vx - accel * dt);
+    this.vx = approach(this.vx, target, accel * dt);
     if (Math.abs(this.vx) < 0.02) this.vx = 0;
     if (command.move) this.face = command.move > 0 ? 1 : -1;
 

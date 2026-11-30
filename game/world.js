@@ -1,7 +1,7 @@
 // Brinefall — the deterministic block world and the rules that mutate it.
 // Pure simulation: no DOM, no clock, no Math.random. All randomness comes from
-// the seeded PRNG, and the caller's fixed step is the only clock, so equal
-// seeds and inputs give equal worlds.
+// the seeded PRNG, and the caller's fixed step is the only clock, so equal seeds
+// and inputs give equal worlds.
 //
 // The slice holds two islands. A rooted lens sits low with its keel in the
 // brine; an upside-down lens hangs from the top of the sky with moss on its
@@ -12,6 +12,7 @@ export const WORLD_W = 96;
 export const WORLD_H = 152;
 export const BRINE_TOP = 126;
 export const LUMEN_GOAL = 8;
+export const DELIVER_RANGE = 2.7;
 
 export const T = Object.freeze({
   AIR: 0,
@@ -118,6 +119,7 @@ export class World {
     if (this.inBounds(x, y)) this.cells[y * WORLD_W + x] = type;
   }
 
+  /** Which island a row belongs to: the hanging one above the midline, else the rooted one. */
   islandOf(y) {
     return y * 2 < WORLD_H ? 0 : 1;
   }
@@ -297,28 +299,30 @@ export class World {
   /** Solid cells connected to a core through four-neighbour chains stay put. */
   recomputeAnchors() {
     this.anchored.fill(0);
-    const queue = [];
+    const queue = new Int32Array(WORLD_W * WORLD_H);
+    let tail = 0;
     for (const core of this.cores) {
       if (!this.inBounds(core.x, core.y)) continue;
       const index = this.index(core.x, core.y);
       if (!isSolidType(this.cells[index]) || this.anchored[index]) continue;
       this.anchored[index] = 1;
-      queue.push(index);
+      queue[tail++] = index;
     }
     let head = 0;
-    while (head < queue.length) {
+    while (head < tail) {
       const index = queue[head++];
       const x = index % WORLD_W;
       const y = (index / WORLD_W) | 0;
-      const left = this.inBounds(x - 1, y) ? index - 1 : -1;
-      const right = this.inBounds(x + 1, y) ? index + 1 : -1;
-      const up = this.inBounds(x, y - 1) ? index - WORLD_W : -1;
-      const down = this.inBounds(x, y + 1) ? index + WORLD_W : -1;
-      for (const next of [left, right, up, down]) {
-        if (next < 0 || next >= this.cells.length) continue;
-        if (this.anchored[next] || !isSolidType(this.cells[next])) continue;
+      const neighbours = [
+        x > 0 ? index - 1 : -1,
+        x + 1 < WORLD_W ? index + 1 : -1,
+        y > 0 ? index - WORLD_W : -1,
+        y + 1 < WORLD_H ? index + WORLD_W : -1,
+      ];
+      for (const next of neighbours) {
+        if (next < 0 || this.anchored[next] || !isSolidType(this.cells[next])) continue;
         this.anchored[next] = 1;
-        queue.push(next);
+        queue[tail++] = next;
       }
     }
   }
@@ -326,18 +330,15 @@ export class World {
   /**
    * A rim block is exposed on a horizontal face and also on a vertical one:
    * the corners and edges of an island, never its flat face. Unanchored blocks
-   * go as soon as any face is open. Grown and placed construction tied back to
-   * a core is spared while it is anchored, so a finished bridge is worth it.
+   * go as soon as any face is open. Grown construction tied back to a core is
+   * spared while it is anchored, so a finished bridge is worth it.
    */
   isRim(x, y, index, block) {
-    const left = this.solid(x - 1, y);
-    const right = this.solid(x + 1, y);
-    const up = this.solid(x, y - 1);
-    const down = this.solid(x, y + 1);
-    const openSide = !left || !right;
-    if (!this.anchored[index]) return openSide || !up || !down;
+    const openSide = !this.solid(x - 1, y) || !this.solid(x + 1, y);
+    const openVertical = !this.solid(x, y - 1) || !this.solid(x, y + 1);
+    if (!this.anchored[index]) return openSide || openVertical;
     if (block === T.GROWN) return false;
-    return openSide && (!up || !down);
+    return openSide && openVertical;
   }
 
   // ------------------------------------------------------------------ mutations
@@ -436,7 +437,7 @@ export class World {
     return count;
   }
 
-  /** How many lumen a fresh world holds — used by the shot staging to sanity-check. */
+  /** How many cells hold a given type — used by staging and checks. */
   countType(type) {
     let count = 0;
     for (let i = 0; i < this.cells.length; i++) if (this.cells[i] === type) count++;
@@ -454,6 +455,11 @@ export class World {
    * the nearest rim and only a handful of blocks shake at once.
    */
   update(dt, support, focus = null, occupied = null) {
+    this.updateGrowth(dt, occupied);
+    this.updateErosion(dt, support, focus);
+  }
+
+  updateGrowth(dt, occupied) {
     // Seeds sprout, then set. A mature cell that the body still overlaps waits.
     for (const [index, left] of this.grow) {
       const remaining = left - dt;
@@ -466,16 +472,16 @@ export class World {
         continue;
       }
       this.grow.delete(index);
-      if (this.cells[index] === T.SEED) {
-        this.cells[index] = T.GROWN;
-        this.recomputeAnchors();
-        const x = index % WORLD_W;
-        const y = (index / WORLD_W) | 0;
-        this.events.push({ kind: 'grown', x, y, block: T.GROWN });
-      }
+      if (this.cells[index] !== T.SEED) continue;
+      this.cells[index] = T.GROWN;
+      this.recomputeAnchors();
+      const x = index % WORLD_W;
+      const y = (index / WORLD_W) | 0;
+      this.events.push({ kind: 'grown', x, y, block: T.GROWN });
     }
+  }
 
-    // Edge erosion: warn, shake, let go.
+  updateErosion(dt, support, focus) {
     const focusX = focus ? focus.x : WORLD_W / 2;
     const focusY = focus ? focus.y : WORLD_H / 2;
     const focusR2 = CRUMBLE_FOCUS_RADIUS * CRUMBLE_FOCUS_RADIUS;

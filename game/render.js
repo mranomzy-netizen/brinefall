@@ -37,7 +37,6 @@ export class Renderer {
     this.pulse = 0;
     this.particles = [];
     this.motes = [];
-    this.dust = [];
     this.distant = [];
     this.mist = [];
 
@@ -231,11 +230,13 @@ export class Renderer {
     this.drawBeacon(world, state, s);
     this.drawMotes(state, s, true);
     this.drawParticles(s);
-    this.drawPlayer(player, state, s);
+    // The title shows the world, not a run: the body waits off-screen until play.
+    if (state.mode !== 'title') this.drawPlayer(player, state, s);
     if (target) this.drawTarget(target, s);
     this.drawBrineVeil(state, s);
     ctx.restore();
 
+    this.drawGravityVeil(state);
     this.drawPulse(state, player);
     ctx.fillStyle = this.vignette;
     ctx.fillRect(0, 0, this.cssW, this.cssH);
@@ -326,7 +327,11 @@ export class Renderer {
   }
 
   waveAt(x, t) {
-    return Math.sin(x * 0.52 + t * 0.85) * 0.32 + Math.sin(x * 0.18 - t * 0.46) * 0.55 + Math.sin(x * 1.3 + t * 1.2) * 0.1;
+    return (
+      Math.sin(x * 0.52 + t * 0.85) * 0.32 +
+      Math.sin(x * 0.18 - t * 0.46) * 0.55 +
+      Math.sin(x * 1.3 + t * 1.2) * 0.1
+    );
   }
 
   drawBrine(state, s) {
@@ -416,9 +421,10 @@ export class Renderer {
         if (type === T.AIR || type === T.BRINE) continue;
         const warning = world.crumble.get(y * WORLD_W + x);
         const urgency = warning === undefined ? 0 : clamp(1 - warning / CRUMBLE_TIME, 0, 1);
-        const shake = warning === undefined
-          ? 0
-          : Math.sin(state.tick * 0.9 + hash2(x, y, 2) * 9) * (1.2 + urgency * 2.2) * (s / 34);
+        const shake =
+          warning === undefined
+            ? 0
+            : Math.sin(state.tick * 0.9 + hash2(x, y, 2) * 9) * (1.2 + urgency * 2.2) * (s / 34);
         const px = x * s + shake;
         const py = y * s + shake * 0.35;
         const h = hash2(x, y, 3);
@@ -797,6 +803,16 @@ export class Renderer {
     ctx.fillStyle = lamp;
     ctx.fillRect(cx - s * 1.5, cy - s * 1.4, s * 3, s * 3);
 
+    // Carried lumen glints at the satchel, so a full-handed run reads at once.
+    if (state.inv.lumen > 0) {
+      const glint = 0.24 + Math.sin(t * 1.9) * 0.08;
+      const shine = ctx.createRadialGradient(cx + w * 0.3, cy + h * 0.08, 0, cx + w * 0.3, cy + h * 0.08, s * 0.9);
+      shine.addColorStop(0, 'rgba(255, 206, 120,' + glint.toFixed(3) + ')');
+      shine.addColorStop(1, 'rgba(255, 190, 90, 0)');
+      ctx.fillStyle = shine;
+      ctx.fillRect(cx + w * 0.3 - s * 0.9, cy + h * 0.08 - s * 0.9, s * 1.8, s * 1.8);
+    }
+
     ctx.save();
     ctx.translate(cx, cy);
     if (player.gravity < 0) ctx.scale(1, -1);
@@ -890,7 +906,14 @@ export class Renderer {
     const ctx = this.ctx;
     const px = target.x * s;
     const py = target.y * s;
-    const color = target.kind === 'mine' ? '255,201,107' : target.kind === 'seed' ? '134,240,180' : target.kind === 'blocked' ? '255,138,96' : '233,226,212';
+    const color =
+      target.kind === 'mine'
+        ? '255,201,107'
+        : target.kind === 'seed'
+          ? '134,240,180'
+          : target.kind === 'blocked'
+            ? '255,138,96'
+            : '233,226,212';
 
     ctx.fillStyle = 'rgba(' + color + ',0.08)';
     ctx.fillRect(px, py, s, s);
@@ -910,6 +933,65 @@ export class Renderer {
       ctx.lineTo(x + dx * arm, y);
     }
     ctx.stroke();
+
+    // A small glyph names what the click will do.
+    const cx = px + s / 2;
+    const cy = py + s / 2;
+    const r = s * 0.11;
+    ctx.lineWidth = Math.max(1.2, s * 0.045);
+    ctx.beginPath();
+    if (target.kind === 'mine') {
+      ctx.moveTo(cx - r, cy - r);
+      ctx.lineTo(cx + r, cy + r);
+      ctx.moveTo(cx + r, cy - r);
+      ctx.lineTo(cx - r, cy + r);
+    } else if (target.kind === 'seed') {
+      ctx.arc(cx, cy + r * 0.35, r * 0.7, 0, TAU);
+      ctx.moveTo(cx, cy + r * 0.1);
+      ctx.lineTo(cx - r * 0.5, cy - r);
+    } else if (target.kind === 'blocked') {
+      ctx.arc(cx, cy, r, 0, TAU);
+      ctx.moveTo(cx - r * 0.7, cy - r * 0.7);
+      ctx.lineTo(cx + r * 0.7, cy + r * 0.7);
+    } else {
+      ctx.rect(cx - r * 0.8, cy - r * 0.8, r * 1.6, r * 1.6);
+    }
+    ctx.stroke();
+  }
+
+  /**
+   * A screen-space veil that only appears while gravity points up: a faint
+   * cold wash and slow streaks rising off the lower edge. It makes the inverted
+   * state legible even before the HUD arrow is read, and costs one pass.
+   */
+  drawGravityVeil(state) {
+    if (state.gravity >= 0) return;
+    const ctx = this.ctx;
+    const w = this.cssW;
+    const h = this.cssH;
+    const t = state.tick * 0.016;
+
+    const wash = ctx.createLinearGradient(0, 0, 0, h);
+    wash.addColorStop(0, 'rgba(90, 220, 178, 0.06)');
+    wash.addColorStop(0.55, 'rgba(40, 130, 130, 0.02)');
+    wash.addColorStop(1, 'rgba(6, 26, 32, 0.08)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = 'rgba(168, 246, 214, 0.5)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 22; i++) {
+      const x = hash2(i, 1, 131) * w;
+      const speed = 14 + hash2(i, 2, 131) * 26;
+      const y = h - ((hash2(i, 3, 131) * h + t * speed) % (h + 40));
+      const len = 5 + hash2(i, 4, 131) * 16;
+      ctx.globalAlpha = 0.04 + hash2(i, 5, 131) * 0.07;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.sin(t + i) * 1.5, y - len);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
   }
 
   drawPulse(state, player) {

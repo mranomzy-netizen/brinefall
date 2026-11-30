@@ -8,8 +8,8 @@ import {
   T,
   WORLD_W,
   WORLD_H,
-  BRINE_TOP,
   LUMEN_GOAL,
+  DELIVER_RANGE,
   HARDNESS,
   YIELD,
   isMineableType,
@@ -22,13 +22,14 @@ import { Sfx } from './audio.js';
 
 const STEP = 1 / 60;
 const SLOT_COUNT = 3;
-const DELIVER_RANGE = 2.7;
+const DEFAULT_SEED = 7;
+const MAX_CATCHUP_STEPS = 5;
 
 const params = new URLSearchParams(window.location.search);
 const shotParam = params.get('shot');
 const shotName = shotParam === 'start' || shotParam === 'play' || shotParam === 'end' ? shotParam : null;
 const parsedSeed = Number.parseInt(params.get('seed') ?? '', 10);
-const seedValue = Number.isFinite(parsedSeed) ? Math.abs(parsedSeed) % 1000000 : 7;
+const seedValue = Number.isFinite(parsedSeed) ? Math.abs(parsedSeed) % 1000000 : DEFAULT_SEED;
 
 const sfx = new Sfx();
 if (shotName) sfx.mute();
@@ -59,6 +60,7 @@ const state = {
   mineProgress: 0,
   mineHardness: 0.3,
   mineSound: 0,
+  stepSound: 0,
   target: null,
   nearAnchor: false,
   frozen: false,
@@ -69,7 +71,7 @@ let quiet = false;
 
 // ------------------------------------------------------------------- utilities
 
-const clampSeed = (value) => (Number.isFinite(value) ? Math.abs(value) % 1000000 : 7);
+const clampSeed = (value) => (Number.isFinite(value) ? Math.abs(value) % 1000000 : DEFAULT_SEED);
 
 function say(text) {
   if (!quiet) hud.toast(text);
@@ -108,6 +110,7 @@ function resetRun(seed, announce = false) {
   state.mineProgress = 0;
   state.mineHardness = 0.3;
   state.mineSound = 0;
+  state.stepSound = 0;
   state.warn = 0;
   state.target = null;
   state.nearAnchor = false;
@@ -253,8 +256,7 @@ function nearAnchor() {
 /** Depositing is an explicit E press at the anchor, not an automatic pickup. */
 function deliverLumen() {
   if (!nearAnchor()) {
-    if (state.inv.lumen > 0) say('Carry lumen to the anchor');
-    else say('The anchor is home');
+    say(state.inv.lumen > 0 ? 'Carry lumen to the anchor' : 'The anchor is home');
     return;
   }
   if (state.inv.lumen <= 0) {
@@ -318,6 +320,17 @@ function drainEvents() {
   world.events.length = 0;
 }
 
+function footfall(dt) {
+  state.stepSound = Math.max(0, state.stepSound - dt);
+  if (!player.grounded || Math.abs(player.vx) < 1.2) {
+    state.stepSound = 0;
+    return;
+  }
+  if (state.stepSound > 0) return;
+  state.stepSound = 0.28;
+  if (!quiet) sfx.play('step');
+}
+
 // ---------------------------------------------------------------- the one step
 
 function stepSim(dt, intent) {
@@ -341,6 +354,7 @@ function stepSim(dt, intent) {
 
   if (state.mode === 'win' || state.mode === 'fall') {
     if (intent.start) {
+      if (!quiet) sfx.unlock();
       resetRun(state.seed, true);
       return;
     }
@@ -356,10 +370,12 @@ function stepSim(dt, intent) {
   if (intent.flip) tryFlip();
 
   player.step(dt, world, { move: intent.move, jump: intent.jump });
+  if (player.jumped && !quiet) sfx.play('jump');
   if (player.landed) {
     const feetY = player.gravity > 0 ? player.bottom : player.top;
     renderer.spawnDust(player.x, feetY, Math.round(3 + player.landImpact * 5));
   }
+  footfall(dt);
 
   if (intent.mine) handleMining(dt, intent.target);
   else {
@@ -514,6 +530,9 @@ function stagePlayRun() {
 
 function stageStart() {
   resetRun(seedValue);
+  // The title sits over the live seeded world, not a fresh run: no HUD, no clock.
+  state.mode = 'title';
+  state.elapsed = 0;
   state.frozen = true;
   renderer.snapTo(WORLD_W / 2, 117);
 }
@@ -522,13 +541,6 @@ function stagePlay() {
   stagePlayRun();
   state.frozen = true;
   renderer.snapTo(player.x, player.y);
-}
-
-/** True when the player has open air under their feet, not a drip to stand on. */
-function clearDropBelow() {
-  const x = Math.floor(player.x);
-  const y = Math.floor(player.bottom) + 1;
-  return !world.solid(x, y) && !world.solid(x, y + 1) && !world.solid(x, y + 2);
 }
 
 function walkOff(dir, limit) {
@@ -616,13 +628,13 @@ function frame(now) {
   if (!state.frozen) {
     accumulator += dt;
     let steps = 0;
-    while (accumulator >= STEP && steps < 5) {
+    while (accumulator >= STEP && steps < MAX_CATCHUP_STEPS) {
       stepSim(STEP, readIntent());
       input.endStep();
       accumulator -= STEP;
       steps += 1;
     }
-    if (steps === 5) accumulator = 0;
+    if (steps === MAX_CATCHUP_STEPS) accumulator = 0;
   } else {
     input.endStep();
   }
@@ -643,10 +655,10 @@ renderer.snapTo(player.x, player.y);
 if (shotName) {
   stageShot(shotName);
   renderer.draw(world, player, state, state.target);
+  hud.sync(state);
   window.__shotReady = true;
   document.body.dataset.shotReady = 'true';
   document.body.dataset.shot = shotName;
-  hud.sync(state);
 } else {
   state.mode = 'title';
   hud.sync(state);

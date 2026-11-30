@@ -14,7 +14,7 @@
 // The output directory is cleaned of the two trees and the dossier first, so a second run writes
 // the same bytes as the first even if a stale file was left there.
 
-import { cpSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { closeSync, openSync, readSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,6 +61,34 @@ try {
 }
 if (shotNames.length < 3 || shotNames.length > 4) {
   fail(`screenshots/ holds ${shotNames.length} images (it needs 3 or 4; the first by name is the cover)`);
+}
+
+// shots.json must describe exactly the images on disk, in the same order, so a
+// screenshot cannot outlive the scene it claims. A missing or stale manifest is
+// refused before anything is copied.
+let shotManifest: unknown;
+try {
+  shotManifest = JSON.parse(readFileSync(join(here, 'shots.json'), 'utf8'));
+} catch {
+  fail('shots.json is missing or is not JSON (it holds one { name, query } entry per screenshot)');
+}
+if (!Array.isArray(shotManifest)) fail('shots.json must be an array of { name, query } entries');
+const described = shotManifest.map((entry: unknown, i: number) => {
+  if (typeof entry !== 'object' || entry === null) fail(`shots.json entry ${i + 1} is not an object`);
+  const { name, query } = entry as { name?: unknown; query?: unknown };
+  if (typeof name !== 'string') fail(`shots.json entry ${i + 1} needs a string "name"`);
+  if (typeof query !== 'string' || !query.startsWith('?shot=')) {
+    fail(`shots.json entry ${i + 1} (${name}) needs a "query" starting with ?shot=`);
+  }
+  return name;
+});
+if (described.length !== shotNames.length) {
+  fail(`shots.json describes ${described.length} image(s) but screenshots/ holds ${shotNames.length}`);
+}
+for (let i = 0; i < shotNames.length; i++) {
+  if (described[i] !== shotNames[i]) {
+    fail(`shots.json entry ${i + 1} is ${described[i]} but screenshots/ has ${shotNames[i]}`);
+  }
 }
 
 // Clean build output: the gate runs in a fresh /output, and a local rerun should match it.

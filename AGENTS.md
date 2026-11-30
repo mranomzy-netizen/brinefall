@@ -56,7 +56,7 @@ game/
   world.js              block table, seeded PRNG, both islands, growth, anchoring, crumbling
   player.js             body, gravity-relative movement, AABB collision, flip, reach
   input.js              keyboard and pointer, reported as one intent per step
-  render.js             sky, brine, blocks, sprouts, debris and player on the 2D canvas
+  render.js             sky, brine, blocks, sprouts, debris, gravity veil and player on the canvas
   hud.js                DOM HUD, gravity indicator, inventory, deposit prompt and overlay screens
   audio.js              zero-asset WebAudio cues; no-op in headless and ?shot runs
 screenshots/            3 real browser JPEGs (section 6)
@@ -172,12 +172,15 @@ and placing always act where the cursor is.
 
 **HUD.** Top-left: `Lumen n/8`, the run timer, an edge-warning line and a deposit prompt. Bottom-left:
 inventory row with counts and the selected slot. Top-right: gravity arrow pointing along gravity,
-plus a seed counter. Centre: short transient messages ("Lumen +1", "Edge giving way"). It is a DOM
-overlay styled in `index.html` and updated in `hud.js`; the canvas world stays at a fixed logical
-scale so screenshots remain legible.
+lumen carried in hand, and a seed counter. Centre: short transient messages ("Lumen +1", "Edge
+giving way"). While gravity points up the canvas adds a cool veil and rising streaks, so the
+inversion reads before the arrow does. The HUD is a DOM overlay styled in `index.html` and updated
+in `hud.js`; every element lookup is guarded, so a trimmed page cannot crash the loop. The canvas
+world stays at a fixed logical scale so screenshots remain legible.
 
 **Screens.** Title: name, one-line premise, control hint, "Press Enter", over a live drifting
-version of the seeded world. Play: world and HUD. Win/Fall: stats, one-line cause and "Press R or
+version of the seeded world. The run counters and the body are hidden there, so the card owns the
+frame. Play: world and HUD. Win/Fall: stats, one-line cause and "Press R or
 click to run again"; the end screen takes the same restart from either input.
 
 **Screenshot scenes.** `main.js` reads `?shot=start|play|end&seed=N`:
@@ -235,16 +238,18 @@ Rules for capture:
 - Long side at most 1280 px, short side at least 480 px, each file at most 256 KiB, names using
   letters, digits, `.`, `_`, `-` only.
 - Keep `shots.json` in step with the files: one entry per screenshot, `name` and `query`, in the
-  same order. A screenshot whose scene is not in `shots.json` is a lie about the code.
+  same order. A screenshot whose scene is not in `shots.json` is a lie about the code. `main.ts`
+  refuses the hand-in when the manifest and the folder disagree.
 - Look at every image before committing. If the HUD is unreadable, the twist is invisible, or the
   frame looks like a plain sandbox, re-stage the scene rather than shipping it.
 
 ## 7. Dossier & Output Pipeline
 
 `main.ts` (Node 22/26, standard library only, at the repository root) is the hand-in: it checks
-that `index.html` and the seven modules are present and that `screenshots/` holds 3 or 4 images,
-clears `game/`, `screenshots/` and `dossier.json` from the output directory, copies both trees in,
-and writes `dossier.json` through `buildDossier` from `vendor/makefun-game.ts`. The clean copy makes
+that `index.html` and the seven modules are present, that `screenshots/` holds 3 or 4 images, and
+that `shots.json` names exactly those images in order with a `?shot=` query; it clears `game/`,
+`screenshots/` and `dossier.json` from the output directory, copies both trees in, and writes
+`dossier.json` through `buildDossier` from `vendor/makefun-game.ts`. The clean copy makes
 a local rerun byte-identical to the gate's fresh `/output`.
 
 Run it exactly as the kit does:
@@ -336,10 +341,13 @@ Run in this order, and stop at the first failure.
    hanging island, see a rim crumble, deposit lumen with `E`, reach the win, and restart from the fall.
    Watch the console for errors — an empty console is part of "works".
 2. **Check the scenes.** Load `?shot=start&seed=7`, `?shot=play&seed=7`, `?shot=end&seed=7` and
-   confirm `window.__shotReady` is true in each, then capture the screenshots per section 6.
+   confirm `window.__shotReady` is true in each (capture waits on it), then take the screenshots per
+   section 6. A Playwright-driven Chromium against `node serve.ts` is a real desktop-Chrome render:
+   use a 1280×720 viewport at device scale 1 and save JPEGs straight from the page.
 3. **Build the output.** `mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts`, then check
    `out/dossier.json` and `out/game/`, `out/screenshots/` as in section 7. Run it twice and confirm
-   identical bytes.
+   identical bytes. The preflight also refuses a `shots.json` whose order or names do not match
+   `screenshots/`.
 
    Local simulation checks used for this build, run from the repository root with throwaway
    scripts that import only `game/world.js` and `game/player.js` (never `main.js`, which needs the

@@ -1,5 +1,7 @@
-// Brinefall — the HUD and the two overlay screens. DOM only, no simulation:
-// every value it shows is copied from the plain run state main.js passes in.
+// Brinefall — the DOM HUD and the two overlay screens.
+// This module only mirrors plain run state handed in by main.js; it never reads
+// or advances the simulation. Every element is looked up once and guarded, so a
+// trimmed-down page cannot crash the loop on a missing optional readout.
 
 const SLOT_DEFS = [
   { key: 'shale', name: 'Shale', swatch: 'shale' },
@@ -7,14 +9,22 @@ const SLOT_DEFS = [
   { key: 'lumen', name: 'Lumen', swatch: 'lumen' },
 ];
 
+const MAX_TOASTS = 3;
+const TOAST_HOLD = 2600;
+const TOAST_FADE = 420;
+
 function formatTime(seconds) {
-  const total = Math.max(0, Math.floor(seconds));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return m + ':' + String(s).padStart(2, '0');
+  const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return minutes + ':' + String(rest).padStart(2, '0');
 }
 
-function makeSlot(def, position) {
+function byId(id) {
+  return document.getElementById(id);
+}
+
+function buildSlot(def, position) {
   const node = document.createElement('div');
   node.className = 'slot';
   node.setAttribute('role', 'listitem');
@@ -42,101 +52,119 @@ function makeSlot(def, position) {
   return { node, count, def };
 }
 
+function statRow(label, value) {
+  const dt = document.createElement('dt');
+  dt.textContent = label;
+  const dd = document.createElement('dd');
+  dd.textContent = value;
+  const row = document.createElement('div');
+  row.append(dt, dd);
+  return row;
+}
+
 export class Hud {
   constructor() {
-    this.lumen = document.getElementById('lumen');
-    this.timer = document.getElementById('timer');
-    this.seeds = document.getElementById('seeds');
-    this.carry = document.getElementById('carry');
-    this.warn = document.getElementById('warn');
-    this.deposit = document.getElementById('deposit');
-    this.arrow = document.getElementById('grav-arrow');
-    this.gravLabel = document.getElementById('grav-label');
-    this.slotsRoot = document.getElementById('slots');
-    this.toastsRoot = document.getElementById('toasts');
-    this.titleScreen = document.getElementById('screen-title');
-    this.endScreen = document.getElementById('screen-end');
-    this.endKicker = document.getElementById('end-kicker');
-    this.endTitle = document.getElementById('end-title');
-    this.endCause = document.getElementById('end-cause');
-    this.endStats = document.getElementById('end-stats');
+    this.lumen = byId('lumen');
+    this.timer = byId('timer');
+    this.seeds = byId('seeds');
+    this.carry = byId('carry');
+    this.warn = byId('warn');
+    this.deposit = byId('deposit');
+    this.arrow = byId('grav-arrow');
+    this.gravLabel = byId('grav-label');
+    this.slotsRoot = byId('slots');
+    this.toastsRoot = byId('toasts');
+    this.titleScreen = byId('screen-title');
+    this.endScreen = byId('screen-end');
+    this.endKicker = byId('end-kicker');
+    this.endTitle = byId('end-title');
+    this.endCause = byId('end-cause');
+    this.endStats = byId('end-stats');
 
-    this.slotsRoot.setAttribute('role', 'list');
-    this.slots = SLOT_DEFS.map((def, i) => {
-      const slot = makeSlot(def, i + 1);
-      this.slotsRoot.appendChild(slot.node);
-      return slot;
-    });
+    this.slots = [];
+    if (this.slotsRoot) {
+      this.slotsRoot.setAttribute('role', 'list');
+      this.slots = SLOT_DEFS.map((def, i) => {
+        const slot = buildSlot(def, i + 1);
+        this.slotsRoot.appendChild(slot.node);
+        return slot;
+      });
+    }
 
-    this.last = {};
+    this.last = Object.create(null);
+    this.timers = new Set();
   }
 
+  /** A short centred message. Repeated calls stack, at most three deep. */
   toast(text) {
-    if (!text) return;
+    if (!text || !this.toastsRoot) return;
     const node = document.createElement('div');
     node.className = 'toast';
     node.textContent = text;
     this.toastsRoot.appendChild(node);
-    while (this.toastsRoot.children.length > 3) this.toastsRoot.removeChild(this.toastsRoot.firstChild);
-    window.setTimeout(() => {
+    while (this.toastsRoot.children.length > MAX_TOASTS) {
+      this.toastsRoot.removeChild(this.toastsRoot.firstChild);
+    }
+    const fade = window.setTimeout(() => {
       node.classList.add('out');
-      window.setTimeout(() => {
+      const drop = window.setTimeout(() => {
+        this.timers.delete(drop);
         if (node.parentNode) node.remove();
-      }, 420);
-    }, 2600);
+      }, TOAST_FADE);
+      this.timers.add(drop);
+    }, TOAST_HOLD);
+    this.timers.add(fade);
   }
 
   clearToasts() {
-    this.toastsRoot.textContent = '';
+    for (const timer of this.timers) window.clearTimeout(timer);
+    this.timers.clear();
+    if (this.toastsRoot) this.toastsRoot.textContent = '';
+  }
+
+  setText(node, value, key) {
+    if (!node) return;
+    if (this.last[key] === value) return;
+    node.textContent = value;
+    this.last[key] = value;
   }
 
   sync(state) {
-    const last = this.last;
-    const lumenText = state.charge + '/' + state.goal;
-    if (last.lumen !== lumenText) {
-      this.lumen.textContent = lumenText;
-      last.lumen = lumenText;
+    this.setText(this.lumen, state.charge + '/' + state.goal, 'lumen');
+    this.setText(this.timer, formatTime(state.elapsed), 'time');
+    this.setText(this.seeds, String(state.inv.seed), 'seeds');
+
+    const carried = state.inv.lumen | 0;
+    const carryText = carried > 0 ? String(carried) : '\u2014';
+    if (this.last.carry !== carryText) {
+      if (this.carry) {
+        this.carry.textContent = carryText;
+        this.carry.classList.toggle('empty', carried === 0);
+      }
+      this.last.carry = carryText;
     }
-    const timeText = formatTime(state.elapsed);
-    if (last.time !== timeText) {
-      this.timer.textContent = timeText;
-      last.time = timeText;
-    }
-    const seedText = String(state.inv.seed);
-    if (last.seeds !== seedText) {
-      this.seeds.textContent = seedText;
-      last.seeds = seedText;
-    }
-    const carryText = state.inv.lumen > 0 ? String(state.inv.lumen) : '—';
-    if (last.carry !== carryText) {
-      this.carry.textContent = carryText;
-      this.carry.classList.toggle('empty', state.inv.lumen === 0);
-      last.carry = carryText;
-    }
-    if (last.gravity !== state.gravity) {
-      this.arrow.textContent = state.gravity > 0 ? '\u2193' : '\u2191';
-      this.gravLabel.textContent = state.gravity > 0 ? 'Gravity down' : 'Gravity up';
+
+    if (this.last.gravity !== state.gravity) {
+      if (this.arrow) this.arrow.textContent = state.gravity > 0 ? '\u2193' : '\u2191';
+      if (this.gravLabel) this.gravLabel.textContent = state.gravity > 0 ? 'Gravity down' : 'Gravity up';
       document.body.classList.toggle('flipped', state.gravity < 0);
-      last.gravity = state.gravity;
+      this.last.gravity = state.gravity;
     }
 
     const warnOn = state.warn > 0 && state.mode === 'play';
-    if (last.warn !== warnOn) {
-      this.warn.classList.toggle('on', warnOn);
-      last.warn = warnOn;
+    if (this.last.warn !== warnOn) {
+      if (this.warn) this.warn.classList.toggle('on', warnOn);
+      this.last.warn = warnOn;
     }
-    if (warnOn) {
+    if (warnOn && this.warn) {
       const warnText = state.warn > 1 ? 'Edge giving way \u00d7' + state.warn : 'Edge giving way';
-      if (last.warnText !== warnText) {
-        this.warn.textContent = warnText;
-        last.warnText = warnText;
-      }
+      this.setText(this.warn, warnText, 'warnText');
     }
 
     const depositOn = state.mode === 'play' && state.nearAnchor === true && state.inv.lumen > 0;
-    if (last.deposit !== depositOn) {
-      this.deposit.classList.toggle('on', depositOn);
-      last.deposit = depositOn;
+    if (this.last.deposit !== depositOn) {
+      if (this.deposit) this.deposit.classList.toggle('on', depositOn);
+      this.last.deposit = depositOn;
     }
 
     for (let i = 0; i < this.slots.length; i++) {
@@ -145,53 +173,52 @@ export class Hud {
       const text = String(count);
       if (slot.count.textContent !== text) slot.count.textContent = text;
       const selected = state.slot === i + 1;
-      if (last['slot' + i] !== selected) {
+      if (this.last['slot' + i] !== selected) {
         slot.node.classList.toggle('selected', selected);
         if (selected) slot.node.setAttribute('aria-current', 'true');
         else slot.node.removeAttribute('aria-current');
-        last['slot' + i] = selected;
+        this.last['slot' + i] = selected;
       }
       slot.node.classList.toggle('empty', count === 0);
     }
 
-    const playing = state.mode !== 'title';
-    if (last.playing !== playing) {
-      this.slotsRoot.style.display = playing ? 'flex' : 'none';
-      last.playing = playing;
+    if (this.slotsRoot) {
+      const playing = state.mode !== 'title';
+      if (this.last.playing !== playing) {
+        this.slotsRoot.style.display = playing ? 'flex' : 'none';
+        this.last.playing = playing;
+      }
     }
-    if (last.mode !== state.mode) {
-      this.titleScreen.hidden = state.mode !== 'title';
-      this.endScreen.hidden = state.mode !== 'win' && state.mode !== 'fall';
+    if (this.last.mode !== state.mode) {
+      if (this.titleScreen) this.titleScreen.hidden = state.mode !== 'title';
+      if (this.endScreen) this.endScreen.hidden = state.mode !== 'win' && state.mode !== 'fall';
       document.body.dataset.mode = state.mode;
-      last.mode = state.mode;
+      this.last.mode = state.mode;
     }
   }
 
   showEnd(mode, info) {
     const win = mode === 'win';
-    this.endKicker.textContent = win ? 'Beacon lit' : 'Run over';
-    this.endTitle.textContent = win ? 'The beacon answers' : 'The brine keeps you';
-    this.endTitle.className = win ? 'win' : 'fall';
-    const cause = win
-      ? 'Eight lumen carried home. The anchored island holds, and the fog below goes quiet.'
-      : info.cause.replace(/\.+$/, '') + '. The run ends here; the wreck of your bridge keeps drifting.';
-    this.endCause.textContent = cause;
-
-    const rows = [
-      ['Time', formatTime(info.elapsed)],
-      ['Lumen', info.charge + '/' + info.goal],
-      ['Blocks placed', String(info.placed)],
-      ['Blocks mined', String(info.mined)],
-    ];
-    this.endStats.textContent = '';
-    for (const [label, value] of rows) {
-      const dt = document.createElement('dt');
-      dt.textContent = label;
-      const dd = document.createElement('dd');
-      dd.textContent = value;
-      const row = document.createElement('div');
-      row.append(dt, dd);
-      this.endStats.appendChild(row);
+    if (this.endKicker) this.endKicker.textContent = win ? 'Beacon lit' : 'Run over';
+    if (this.endTitle) {
+      this.endTitle.textContent = win ? 'The beacon answers' : 'The brine keeps you';
+      this.endTitle.className = win ? 'win' : 'fall';
+    }
+    if (this.endCause) {
+      const cause = win
+        ? 'Eight lumen carried home. The anchored island holds, and the fog below goes quiet.'
+        : info.cause.replace(/\.+$/, '') +
+          '. The run ends here; the wreck of your bridge keeps drifting.';
+      this.endCause.textContent = cause;
+    }
+    if (this.endStats) {
+      this.endStats.textContent = '';
+      this.endStats.append(
+        statRow('Time', formatTime(info.elapsed)),
+        statRow('Lumen', info.charge + '/' + info.goal),
+        statRow('Blocks placed', String(info.placed)),
+        statRow('Blocks mined', String(info.mined)),
+      );
     }
   }
 }

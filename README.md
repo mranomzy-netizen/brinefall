@@ -36,6 +36,10 @@ port.
 | `R` | restart |
 | `Enter` or click | start; click or `R` on a win/fall screen to run again |
 
+The HUD shows lumen delivered and carried, the run clock, an edge warning, the gravity arrow and
+the seed count; the inventory row sits bottom-left. While gravity points up, a cool veil and rising
+streaks mark the inverted world so the flip reads even at a glance.
+
 ## Layout
 
 ```
@@ -56,7 +60,9 @@ sets `window.__shotReady` once its first complete frame is drawn.
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 
-Node 22.18 or later, standard library only. `out/` is build output and is not committed.
+Node 22.18 or later, standard library only. The hand-in checks the modules, the screenshot count
+and `shots.json` (which must name exactly the files on disk, in order) before it copies anything.
+`out/` is build output and is not committed.
 
 ## License
 

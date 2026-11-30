@@ -2,7 +2,9 @@
 // headless runs or ?shot staging: without a user gesture there is no context,
 // and mute() keeps even an unlocked context silent.
 
-const TONES = {
+// Each cue is a list of short oscillator notes: start and end frequency in Hz,
+// duration in seconds, an optional delay and a peak gain.
+const CUES = {
   mine: [{ f: 240, to: 92, d: 0.09, type: 'square', g: 0.045 }],
   place: [{ f: 300, to: 170, d: 0.09, type: 'triangle', g: 0.045 }],
   plant: [{ f: 340, to: 500, d: 0.12, type: 'triangle', g: 0.045 }],
@@ -14,6 +16,8 @@ const TONES = {
     { f: 180, to: 700, d: 0.2, type: 'sawtooth', g: 0.03 },
     { f: 760, to: 300, d: 0.18, at: 0.11, type: 'sine', g: 0.03 },
   ],
+  jump: [{ f: 260, to: 420, d: 0.08, type: 'triangle', g: 0.022 }],
+  step: [{ f: 120, to: 90, d: 0.045, type: 'triangle', g: 0.014 }],
   crumble: [{ f: 96, to: 52, d: 0.18, type: 'sawtooth', g: 0.03 }],
   deliver: [
     { f: 520, to: 790, d: 0.11, type: 'sine', g: 0.045 },
@@ -33,7 +37,16 @@ const TONES = {
 };
 
 /** Throttle repeated cues so a hundred crumbling rims cannot stack a chord. */
-const MIN_GAP = { crumble: 0.22, mine: 0.065, grow: 0.12, plant: 0.06, place: 0.05, deny: 0.35 };
+const MIN_GAP = {
+  crumble: 0.22,
+  mine: 0.065,
+  grow: 0.12,
+  plant: 0.06,
+  place: 0.05,
+  deny: 0.35,
+  step: 0.22,
+  jump: 0.09,
+};
 
 export class Sfx {
   constructor() {
@@ -62,9 +75,10 @@ export class Sfx {
       } catch {
         this.ctx = null;
         this.master = null;
+        return;
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended') {
       const resuming = this.ctx.resume();
       if (resuming && typeof resuming.catch === 'function') resuming.catch(() => {});
     }
@@ -72,7 +86,7 @@ export class Sfx {
 
   play(kind) {
     if (this.muted || !this.ctx || !this.master || this.ctx.state !== 'running') return;
-    const notes = TONES[kind];
+    const notes = CUES[kind];
     if (!notes) return;
     const now = this.ctx.currentTime;
     const gap = MIN_GAP[kind] ?? 0.04;

@@ -13,6 +13,7 @@
     --muted: #8fa8a6;
     --moss: #86f0b4;
     --lumen: #ffc96b;
+    --rust: #ff9b7d;
     --panel: rgba(5, 22, 28, 0.78);
     --line: rgba(233, 226, 212, 0.16);
     --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
@@ -71,8 +72,11 @@
     backdrop-filter: blur(3px);
   }
 
-  .hud-left { top: 18px; left: 18px; min-width: 136px; }
-  .hud-right { top: 18px; right: 18px; align-items: flex-end; min-width: 136px; }
+  .hud-left { top: 18px; left: 18px; min-width: 150px; }
+  .hud-right { top: 18px; right: 18px; align-items: flex-end; min-width: 150px; }
+
+  /* The title is the world and the card, not a run: no counters behind it. */
+  body[data-mode="title"] .hud-block { display: none; }
 
   .stat {
     display: flex;
@@ -86,6 +90,8 @@
   .value { color: var(--salt); font-size: 13px; letter-spacing: 0.04em; }
 
   #lumen { color: var(--lumen); }
+  #carry { color: var(--lumen); }
+  #carry.empty { color: rgba(233, 226, 212, 0.3); }
 
   #grav-row {
     display: flex;
@@ -120,7 +126,7 @@
 
   #warn {
     margin-top: 2px;
-    color: #ff9b7d;
+    color: var(--rust);
     font-size: 10px;
     letter-spacing: 0.14em;
     opacity: 0;
@@ -272,7 +278,7 @@
   }
 
   #end-title.win { color: var(--lumen); }
-  #end-title.fall { color: #ff9b7d; }
+  #end-title.fall { color: var(--rust); }
 
   .premise {
     margin: 16px 0 0;
@@ -336,11 +342,24 @@
     max-width: 60ch;
     padding: 10px 12px;
     background: #3a1616;
-    border: 1px solid #ff9b7d;
+    border: 1px solid var(--rust);
     color: #ffd9cd;
     font-family: var(--mono);
     font-size: 11px;
     white-space: pre-wrap;
+  }
+
+  .noscript {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: var(--ink);
+    color: var(--salt);
+    font-family: var(--sans);
+    text-align: center;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -362,6 +381,7 @@
     </div>
     <div class="hud-block hud-right">
       <div id="grav-row"><span id="grav-arrow" aria-hidden="true">&#8595;</span><span id="grav-label">Gravity down</span></div>
+      <div class="stat"><span class="label">Carried</span><span id="carry" class="value empty">&mdash;</span></div>
       <div class="stat"><span class="label">Seeds</span><span id="seeds" class="value">3</span></div>
     </div>
     <div id="slots"></div>
@@ -400,6 +420,13 @@
   </div>
 
   <div id="fatal" class="fatal" hidden></div>
+
+  <noscript>
+    <div class="noscript">
+      <p><strong>Brinefall</strong> needs JavaScript: it is one canvas and a handful of ES modules,
+      all loaded from this folder.</p>
+    </div>
+  </noscript>
 
   <script type="module" src="./main.js"></script>
   <script>
