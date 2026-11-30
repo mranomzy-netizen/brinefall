@@ -414,6 +414,32 @@ function hangingLumen() {
   return best;
 }
 
+/**
+ * Mine the one lumen in the rooted shell and carry it to the anchor. Every part
+ * of this uses the real step function — walking, mining, inventory and E — so
+ * the staged run has genuinely earned its first point of beacon progress.
+ */
+function stageFirstDeposit() {
+  const rootLumen = world.mineableNear(player.x, player.y, T.LUMEN, 12);
+  if (!rootLumen) return;
+
+  let guard = 0;
+  while (!player.canReach(rootLumen.x, rootLumen.y) && guard < 240) {
+    const dir = rootLumen.x + 0.5 > player.x ? 1 : -1;
+    advance(1, () => ({ move: dir }));
+    guard++;
+  }
+  advance(30, () => ({ mine: true, target: { x: rootLumen.x, y: rootLumen.y } }));
+
+  guard = 0;
+  while (!nearAnchor() && guard < 240) {
+    const dir = world.anchor.x > player.x ? 1 : -1;
+    advance(1, () => ({ move: dir }));
+    guard++;
+  }
+  advance(1, () => ({ deliver: true }));
+}
+
 function stageStart() {
   resetRun(seedValue);
   player.reset(world.spawn.x, 104);
@@ -427,6 +453,7 @@ function stageStart() {
 /** A real mid-run state on the hanging island's underside, left running. */
 function stagePlayRun() {
   resetRun(seedValue);
+  stageFirstDeposit();
   const lumen = hangingLumen();
   player.reset(lumen ? lumen.x + 2 : world.spawn.x, 104);
   tryFlip();
