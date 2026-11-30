@@ -3,35 +3,37 @@
 // and mute() keeps even an unlocked context silent.
 
 const TONES = {
-  mine: [{ f: 210, to: 80, d: 0.1, type: 'square', g: 0.05 }],
-  place: [{ f: 320, to: 190, d: 0.08, type: 'triangle', g: 0.04 }],
-  plant: [{ f: 380, to: 520, d: 0.13, type: 'triangle', g: 0.045 }],
+  mine: [{ f: 240, to: 92, d: 0.09, type: 'square', g: 0.045 }],
+  place: [{ f: 300, to: 170, d: 0.09, type: 'triangle', g: 0.045 }],
+  plant: [{ f: 340, to: 500, d: 0.12, type: 'triangle', g: 0.045 }],
   grow: [
-    { f: 420, to: 560, d: 0.12, type: 'sine', g: 0.04 },
-    { f: 620, to: 780, d: 0.14, at: 0.09, type: 'sine', g: 0.035 },
+    { f: 380, to: 520, d: 0.12, type: 'sine', g: 0.04 },
+    { f: 560, to: 760, d: 0.16, at: 0.09, type: 'sine', g: 0.035 },
   ],
   flip: [
-    { f: 260, to: 720, d: 0.2, type: 'sawtooth', g: 0.035 },
-    { f: 720, to: 360, d: 0.16, at: 0.12, type: 'sine', g: 0.03 },
+    { f: 180, to: 700, d: 0.2, type: 'sawtooth', g: 0.03 },
+    { f: 760, to: 300, d: 0.18, at: 0.11, type: 'sine', g: 0.03 },
   ],
-  crumble: [{ f: 120, to: 58, d: 0.16, type: 'sawtooth', g: 0.028 }],
+  crumble: [{ f: 96, to: 52, d: 0.18, type: 'sawtooth', g: 0.03 }],
   deliver: [
-    { f: 520, to: 780, d: 0.11, type: 'sine', g: 0.045 },
-    { f: 780, to: 1040, d: 0.13, at: 0.08, type: 'sine', g: 0.04 },
+    { f: 520, to: 790, d: 0.11, type: 'sine', g: 0.045 },
+    { f: 790, to: 1050, d: 0.13, at: 0.08, type: 'sine', g: 0.04 },
   ],
+  deny: [{ f: 180, to: 120, d: 0.09, type: 'square', g: 0.025 }],
   win: [
-    { f: 440, to: 440, d: 0.24, type: 'sine', g: 0.04 },
-    { f: 554, to: 554, d: 0.24, at: 0.12, type: 'sine', g: 0.04 },
-    { f: 659, to: 659, d: 0.34, at: 0.24, type: 'sine', g: 0.045 },
+    { f: 392, to: 392, d: 0.22, type: 'sine', g: 0.04 },
+    { f: 494, to: 494, d: 0.22, at: 0.13, type: 'sine', g: 0.04 },
+    { f: 587, to: 587, d: 0.26, at: 0.26, type: 'sine', g: 0.045 },
+    { f: 784, to: 784, d: 0.42, at: 0.4, type: 'sine', g: 0.045 },
   ],
   loss: [
-    { f: 300, to: 190, d: 0.26, type: 'triangle', g: 0.04 },
-    { f: 190, to: 90, d: 0.34, at: 0.16, type: 'triangle', g: 0.035 },
+    { f: 280, to: 180, d: 0.26, type: 'triangle', g: 0.04 },
+    { f: 180, to: 82, d: 0.36, at: 0.16, type: 'triangle', g: 0.035 },
   ],
 };
 
 /** Throttle repeated cues so a hundred crumbling rims cannot stack a chord. */
-const MIN_GAP = { crumble: 0.22, mine: 0.06, grow: 0.12, plant: 0.06 };
+const MIN_GAP = { crumble: 0.22, mine: 0.065, grow: 0.12, plant: 0.06, place: 0.05, deny: 0.35 };
 
 export class Sfx {
   constructor() {
@@ -55,7 +57,7 @@ export class Sfx {
       try {
         this.ctx = new Audio();
         this.master = this.ctx.createGain();
-        this.master.gain.value = 0.9;
+        this.master.gain.value = 0.85;
         this.master.connect(this.ctx.destination);
       } catch {
         this.ctx = null;

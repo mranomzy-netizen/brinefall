@@ -23,12 +23,10 @@ export class Input {
   bind() {
     window.addEventListener('keydown', (event) => {
       const code = event.code;
-      if (MOVE_LEFT.has(code) || MOVE_RIGHT.has(code) || JUMP.has(code) || code === 'Space') {
-        event.preventDefault();
-      }
-      // Auto-repeat must not re-trigger flip, jump, deposit or a restart.
+      if (MOVE_LEFT.has(code) || MOVE_RIGHT.has(code) || JUMP.has(code)) event.preventDefault();
       if (event.repeat) return;
       this.held.add(code);
+      if (code === 'Space') event.preventDefault();
       if (JUMP.has(code)) this.pressed.add('jump');
       if (FLIP.has(code)) this.pressed.add('flip');
       if (DELIVER.has(code)) this.pressed.add('deliver');
@@ -69,10 +67,12 @@ export class Input {
       if (event.button === 0) this.pointer.left = false;
       if (event.button === 2) this.pointer.right = false;
     });
+    this.canvas.addEventListener('pointerenter', move);
     this.canvas.addEventListener('pointerleave', () => {
       this.pointer.inside = false;
       this.pointer.left = false;
       this.pointer.right = false;
+      this.rightPressed = false;
     });
     this.canvas.addEventListener('pointercancel', () => {
       this.pointer.inside = false;
@@ -86,7 +86,7 @@ export class Input {
       'wheel',
       (event) => {
         event.preventDefault();
-        this.wheel += event.deltaY > 0 ? 1 : -1;
+        this.wheel += event.deltaY > 0 ? 1 : event.deltaY < 0 ? -1 : 0;
       },
       { passive: false }
     );
@@ -99,6 +99,7 @@ export class Input {
 
   clearHeld() {
     this.held.clear();
+    this.pressed.clear();
     this.pointer.left = false;
     this.pointer.right = false;
     this.pointer.inside = false;

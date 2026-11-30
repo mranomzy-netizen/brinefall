@@ -1,11 +1,16 @@
 // Brinefall — the deterministic block world and the rules that mutate it.
-// Pure simulation: this module never touches the DOM, a clock or Math.random.
-// Everything random comes from the seeded PRNG below, and the callers' fixed
-// step is the only clock, so equal seeds and inputs give equal worlds.
+// Pure simulation: no DOM, no clock, no Math.random. All randomness comes from
+// the seeded PRNG, and the caller's fixed step is the only clock, so equal
+// seeds and inputs give equal worlds.
+//
+// The slice holds two islands. A rooted lens sits low with its keel in the
+// brine; an upside-down lens hangs from the top of the sky with moss on its
+// underside. The gap between them is the whole game: gravity flips, seeds grow
+// outward from the moss, and exposed rims let go.
 
 export const WORLD_W = 96;
 export const WORLD_H = 152;
-export const BRINE_TOP = 142;
+export const BRINE_TOP = 126;
 export const LUMEN_GOAL = 8;
 
 export const T = Object.freeze({
@@ -23,7 +28,7 @@ export const T = Object.freeze({
 const SOLID = [false, true, true, true, false, true, true, false];
 const MINEABLE = [false, false, true, true, true, true, true, false];
 
-export const HARDNESS = { 2: 0.34, 3: 0.22, 4: 0.12, 5: 0.3, 6: 0.46 };
+export const HARDNESS = { 2: 0.34, 3: 0.2, 4: 0.12, 5: 0.3, 6: 0.46 };
 export const YIELD = { 2: 'shale', 3: 'shale', 4: 'seed', 5: 'seed', 6: 'lumen' };
 
 export const GROW_TIME = 1.2;
@@ -58,6 +63,13 @@ export function hash2(x, y, salt = 0) {
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+const ROOT_CX = 48;
+const ROOT_TOP = 106;
+const ROOT_HALF = 29;
+const HANG_CX = 48;
+const HANG_HALF = 37;
+const HANG_TOP = 3;
+
 export class World {
   constructor(seed) {
     this.seed = seed >>> 0;
@@ -69,8 +81,10 @@ export class World {
     this.crumble = new Map(); // cell index -> seconds until it lets go
     this.events = [];
     this.cores = [];
-    this.spawn = { x: WORLD_W / 2, y: 80 };
-    this.anchor = { x: WORLD_W / 2 + 0.5, y: 108 };
+    this.rootSurf = new Int16Array(WORLD_W);
+    this.hangUnder = new Int16Array(WORLD_W);
+    this.spawn = { x: ROOT_CX + 0.5, y: ROOT_TOP - 0.55 };
+    this.anchor = { x: ROOT_CX + 0.5, y: ROOT_TOP + 0.5 };
     this.generate();
     this.recomputeAnchors();
   }
@@ -143,6 +157,8 @@ export class World {
     this.crumble.clear();
     this.events.length = 0;
     this.cores.length = 0;
+    this.rootSurf.fill(0);
+    this.hangUnder.fill(0);
 
     // The brine sea. It is a region, not a block: it can never be mined or placed.
     for (let y = BRINE_TOP; y < WORLD_H; y++) {
@@ -150,92 +166,132 @@ export class World {
       for (let x = 0; x < WORLD_W; x++) this.cells[row + x] = T.BRINE;
     }
 
-    // The rooted island: a wide dome sitting low, with salt-moss on top.
-    const rcx = 48;
-    const rTop = 112;
-    let rootSurface = rTop;
-    for (let x = 16; x <= 80; x++) {
-      const t = (x - rcx) / 32;
+    // --- the upside-down island: a broad lens hanging from the top of the sky.
+    // Its underside is a soft downward bulge; moss grows on the face that looks
+    // down into the fog. Seeds can therefore be planted into the air beneath it.
+    for (let x = HANG_CX - HANG_HALF; x <= HANG_CX + HANG_HALF; x++) {
+      if (!this.inBounds(x, 0)) continue;
+      const t = (x - HANG_CX) / HANG_HALF;
       if (Math.abs(t) >= 1) continue;
-      const dome = Math.sqrt(1 - t * t);
-      const surf = rTop - Math.round(3 * dome);
-      const depth = 4 + Math.round(9 * dome + rng() * 2);
-      for (let y = surf; y < surf + depth; y++) this.set(x, y, T.SHALE);
-      this.set(x, surf, T.SALT);
-      if (rng() < 0.4) this.set(x, surf + depth - 1, T.AIR); // ragged keel
-      if (x === rcx) rootSurface = surf;
+      const bulge = Math.sqrt(1 - t * t);
+      const top = HANG_TOP + Math.round(7 * (1 - bulge) + rng() * 1.4);
+      const under = Math.round(34 + 10 * bulge + rng() * 1.6);
+      for (let y = top; y <= under; y++) this.set(x, y, T.SHALE);
+      this.hangUnder[x] = under;
     }
-    this.set(rcx, rTop + 3, T.CORE);
-    this.set(rcx, rTop + 4, T.SHALE);
-    this.cores.push({ x: rcx, y: rTop + 3 });
-    this.spawn = { x: rcx + 0.5, y: rootSurface - 0.55 };
-    this.anchor = { x: rcx + 0.5, y: rootSurface - 0.5 };
 
-    // Only one lumen in the rooted shell: the other seven must be carried down
-    // from the hanging island, so the gravity flip is the route to the beacon.
-    // The stream of rng() calls stays the same as the four-lumen layout so the
-    // rest of the world is unchanged for a given seed.
-    const rootLumenXs = [30, 41, 56, 68];
-    for (let i = 0; i < rootLumenXs.length; i++) {
-      const lx = rootLumenXs[i];
-      const jitter = Math.round(rng() * 2);
-      for (let y = rootSurface - 1; y < rootSurface + 5; y++) {
-        const x = lx + jitter;
-        if (this.get(x, y) === T.SHALE) {
-          if (i === 1) this.set(x, y, T.LUMEN);
-          break;
+    // Stalactites drip from the hanging island; the longest are seeded, so the
+    // silhouette of the ceiling changes with the seed.
+    const dripXs = [16, 23, 30, 38, 47, 56, 64, 72, 80];
+    for (let i = 0; i < dripXs.length; i++) {
+      const x = dripXs[i] + Math.round((rng() - 0.5) * 3);
+      if (!this.inBounds(x, 0) || this.hangUnder[x] === 0) continue;
+      const base = this.hangUnder[x] + 1;
+      const length = 1 + Math.round(rng() * 4 + (i % 3 === 0 ? 2 : 0));
+      const wide = rng() < 0.45;
+      for (let k = 0; k < length; k++) {
+        const y = base + k;
+        this.set(x, y, T.SHALE);
+        if (wide && k < length - 1) this.set(x + 1, y, T.SHALE);
+      }
+      // A lump of moss at the tip: something to plant from, when it survives.
+      this.set(x, base + length - 1, T.SALT);
+      if (wide) this.set(x + 1, base + length - 1, T.SHALE);
+    }
+
+    // --- the rooted island: a wide dome sitting low, its keel in the brine.
+    for (let x = ROOT_CX - ROOT_HALF; x <= ROOT_CX + ROOT_HALF; x++) {
+      if (!this.inBounds(x, 0)) continue;
+      const t = (x - ROOT_CX) / ROOT_HALF;
+      if (Math.abs(t) >= 1) continue;
+      const bulge = Math.sqrt(1 - t * t);
+      const surf = ROOT_TOP + Math.round(2.4 * (1 - bulge) + rng() * 0.9);
+      const depth = Math.max(4, Math.round(4 + 14 * bulge + rng() * 2));
+      for (let y = surf; y < surf + depth; y++) this.set(x, y, T.SHALE);
+      this.rootSurf[x] = surf;
+      if (x === ROOT_CX || x === ROOT_CX - 8 || x === ROOT_CX + 9) {
+        // Root spires reaching down into the brine, so the island reads as held.
+        const reach = 5 + Math.round(rng() * 6);
+        for (let k = 0; k < reach; k++) this.set(x, surf + depth + k, k === reach - 1 ? T.SALT : T.SHALE);
+      }
+    }
+
+    // --- moss: the living skin that accepts seeds. It grows on the rooted
+    // island's crown and upper cliffs, and on the hanging island's underside and
+    // lower flanks. Seeds can therefore extend both islands outward.
+    for (let x = ROOT_CX - ROOT_HALF + 1; x <= ROOT_CX + ROOT_HALF - 1; x++) {
+      const surf = this.rootSurf[x];
+      if (surf === 0) continue;
+      for (let y = surf; y <= surf + 3; y++) {
+        if (!this.solid(x, y)) continue;
+        const openAbove = !this.solid(x, y - 1);
+        const openSide = !this.solid(x - 1, y) || !this.solid(x + 1, y);
+        if (openAbove || (y <= surf + 3 && openSide)) this.set(x, y, T.SALT);
+      }
+    }
+    for (let x = HANG_CX - HANG_HALF + 1; x <= HANG_CX + HANG_HALF - 1; x++) {
+      const under = this.hangUnder[x];
+      if (under === 0) continue;
+      const top = this.columnTop(x);
+      for (let y = Math.max(top, under - 7); y <= under + 8; y++) {
+        if (!this.solid(x, y)) continue;
+        const openBelow = !this.solid(x, y + 1);
+        const openSide = !this.solid(x - 1, y) || !this.solid(x + 1, y);
+        if (openBelow || (y >= under - 7 && openSide)) this.set(x, y, T.SALT);
+      }
+    }
+
+    // --- cores: the rooted core is the anchor stone at the crown; the hanging
+    // core is buried in its ceiling. Anchoring is a flood fill from these two.
+    const rootCore = { x: ROOT_CX, y: this.rootSurf[ROOT_CX] || ROOT_TOP };
+    this.set(rootCore.x, rootCore.y, T.CORE);
+    this.cores.push(rootCore);
+    this.anchor = { x: rootCore.x + 0.5, y: rootCore.y + 0.5 };
+    this.spawn = { x: rootCore.x + 0.5, y: rootCore.y - 0.55 };
+
+    const hangCore = { x: HANG_CX, y: Math.min(22, this.columnTop(HANG_CX) + 6) };
+    this.set(hangCore.x, hangCore.y, T.CORE);
+    this.cores.push(hangCore);
+
+    // --- lumen. One is lodged in the rooted shell, so the first point is a
+    // short walk; the rest are threaded through the hanging shell and can only
+    // be reached from the ceiling. At least eleven exist for a goal of eight.
+    const rootLumenX = 35 + Math.round(rng() * 9);
+    for (let y = this.rootSurf[rootLumenX] + 2; y <= this.rootSurf[rootLumenX] + 7; y++) {
+      if (this.get(rootLumenX, y) === T.SHALE) {
+        this.set(rootLumenX, y, T.LUMEN);
+        break;
+      }
+    }
+
+    const lumenXs = [17, 23, 29, 36, 42, 49, 56, 63, 69, 75, 81];
+    for (let i = 0; i < lumenXs.length; i++) {
+      const x = lumenXs[i];
+      const under = this.hangUnder[x];
+      if (under === 0) continue;
+      const want = under - 2 - Math.round(rng() * 4);
+      let placed = false;
+      for (let step = 0; step < 6 && !placed; step++) {
+        for (const y of [want + step, want - step]) {
+          if (this.get(x, y) === T.SHALE) {
+            this.set(x, y, T.LUMEN);
+            placed = true;
+            break;
+          }
         }
       }
     }
-
-    // The upside-down island: a lens hanging in the upper sky, mossy underneath.
-    const ucx = 48;
-    for (let x = 10; x <= 86; x++) {
-      const t = (x - ucx) / 38;
-      if (Math.abs(t) >= 1) continue;
-      const bulge = Math.sqrt(1 - t * t);
-      const top = Math.round(3 + (1 - bulge) * 7);
-      const under = Math.round(27 + 9 * bulge + rng() * 2);
-      for (let y = top; y <= under; y++) this.set(x, y, T.SHALE);
-      this.set(x, under, T.SALT);
+    // A few exposed shards on the ceiling's flank: easy first points.
+    for (const x of [20, 70]) {
+      const under = this.hangUnder[x];
+      if (under > 0 && this.get(x, under - 1) === T.SALT) this.set(x, under - 1, T.LUMEN);
     }
-    this.set(ucx, 12, T.CORE);
-    this.cores.push({ x: ucx, y: 12 });
+  }
 
-    // Lumen threaded through the hanging shell.
-    for (let i = 0; i < 9; i++) {
-      const x = 16 + Math.round(i * 8 + rng() * 3);
-      const t = (x - ucx) / 38;
-      if (Math.abs(t) >= 0.92) continue;
-      const under = Math.round(27 + 9 * Math.sqrt(1 - t * t));
-      const y = under - 3 - Math.round(rng() * 2);
-      if (this.get(x, y) === T.SHALE) this.set(x, y, T.LUMEN);
-    }
-
-    // Salt drips: thin columns under the hanging island, each tipped with lumen.
-    for (const dx of [22, 30, 38, 58, 66, 74]) {
-      const x = dx + Math.round(rng() * 2);
-      const t = (x - ucx) / 38;
-      const bulge = Math.sqrt(Math.max(0, 1 - t * t));
-      const base = Math.round(27 + 9 * bulge + rng() * 2);
-      const length = 2 + Math.round(rng() * 4);
-      for (let k = 1; k <= length; k++) {
-        const y = base + k;
-        if (this.get(x, y) === T.AIR) this.set(x, y, k === length ? T.SALT : T.SHALE);
-      }
-      if (length >= 3) {
-        const tip = base + length - 1;
-        if (this.get(x, tip) === T.SHALE) this.set(x, tip, T.LUMEN);
-      }
-    }
-
-    // A couple of short shelves off the hanging island's flank for building against.
-    for (const [sx, sy, dir] of [[30, 31, -1], [66, 33, 1]]) {
-      for (let k = 1; k <= 3; k++) {
-        if (this.get(sx + dir * k, sy) === T.AIR) this.set(sx + dir * k, sy, T.SHALE);
-      }
-      if (this.get(sx + dir * 3, sy - 1) === T.AIR) this.set(sx + dir * 3, sy - 1, T.LUMEN);
-    }
+  /** Top row of the hanging island's rock at a column (used by generation). */
+  columnTop(x) {
+    for (let y = 0; y < BRINE_TOP; y++) if (this.solid(x, y)) return y;
+    return 0;
   }
 
   /** Solid cells connected to a core through four-neighbour chains stay put. */
@@ -254,20 +310,15 @@ export class World {
       const index = queue[head++];
       const x = index % WORLD_W;
       const y = (index / WORLD_W) | 0;
-      const neighbours = [
-        [x - 1, y],
-        [x + 1, y],
-        [x, y - 1],
-        [x, y + 1],
-      ];
-      for (let n = 0; n < 4; n++) {
-        const nx = neighbours[n][0];
-        const ny = neighbours[n][1];
-        if (!this.inBounds(nx, ny)) continue;
-        const ni = ny * WORLD_W + nx;
-        if (this.anchored[ni] || !isSolidType(this.cells[ni])) continue;
-        this.anchored[ni] = 1;
-        queue.push(ni);
+      const left = this.inBounds(x - 1, y) ? index - 1 : -1;
+      const right = this.inBounds(x + 1, y) ? index + 1 : -1;
+      const up = this.inBounds(x, y - 1) ? index - WORLD_W : -1;
+      const down = this.inBounds(x, y + 1) ? index + WORLD_W : -1;
+      for (const next of [left, right, up, down]) {
+        if (next < 0 || next >= this.cells.length) continue;
+        if (this.anchored[next] || !isSolidType(this.cells[next])) continue;
+        this.anchored[next] = 1;
+        queue.push(next);
       }
     }
   }
@@ -275,9 +326,8 @@ export class World {
   /**
    * A rim block is exposed on a horizontal face and also on a vertical one:
    * the corners and edges of an island, never its flat face. Unanchored blocks
-   * go as soon as any face is open. Grown blocks are player construction and
-   * stay put while they are anchored, so a bridge tied to a core is worth
-   * building; a grown bridge that never reaches the core still erodes.
+   * go as soon as any face is open. Grown and placed construction tied back to
+   * a core is spared while it is anchored, so a finished bridge is worth it.
    */
   isRim(x, y, index, block) {
     const left = this.solid(x - 1, y);
@@ -286,7 +336,7 @@ export class World {
     const down = this.solid(x, y + 1);
     const openSide = !left || !right;
     if (!this.anchored[index]) return openSide || !up || !down;
-    if (block === T.GROWN || block === T.SEED) return false;
+    if (block === T.GROWN) return false;
     return openSide && (!up || !down);
   }
 
@@ -302,6 +352,7 @@ export class World {
     this.cells[index] = T.SEED;
     this.grow.set(index, GROW_TIME);
     this.recomputeAnchors();
+    this.events.push({ kind: 'planted', x, y, block: T.SEED });
     return true;
   }
 
@@ -385,15 +436,22 @@ export class World {
     return count;
   }
 
+  /** How many lumen a fresh world holds — used by the shot staging to sanity-check. */
+  countType(type) {
+    let count = 0;
+    for (let i = 0; i < this.cells.length; i++) if (this.cells[i] === type) count++;
+    return count;
+  }
+
   // ----------------------------------------------------------------- stepping
 
   /**
    * Advance growth and edge erosion by dt seconds.
    * `support` is the set of cell indices the player occupies or leans on; those
    * blocks never start crumbling on that step. `occupied` is exactly the body's
-   * cells: a sprout under the player holds at its last moment instead of
-   * turning solid inside them. `focus` is where the player is, so warnings
-   * start with the nearest rim and only a handful of blocks shake at once.
+   * cells: a sprout under the player holds at its last moment instead of turning
+   * solid inside them. `focus` is where the player is, so warnings start with
+   * the nearest rim and only a handful of blocks shake at once.
    */
   update(dt, support, focus = null, occupied = null) {
     // Seeds sprout, then set. A mature cell that the body still overlaps waits.
@@ -424,7 +482,6 @@ export class World {
     const near = [];
     const far = [];
 
-    // Collect blocks that are exposed enough to start a warning this step.
     for (let y = 0; y < WORLD_H; y++) {
       const row = y * WORLD_W;
       for (let x = 0; x < WORLD_W; x++) {

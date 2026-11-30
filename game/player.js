@@ -6,19 +6,20 @@
 import { WORLD_W, WORLD_H } from './world.js';
 
 export const PLAYER = Object.freeze({
-  width: 0.66,
+  width: 0.68,
   height: 0.9,
-  speed: 7.4,
-  groundAccel: 62,
-  airAccel: 42,
-  jump: 15.2,
+  speed: 7.2,
+  groundAccel: 66,
+  airAccel: 44,
+  jump: 15.4,
   gravity: 46,
   terminal: 30,
   coyote: 0.1,
   jumpBuffer: 0.12,
   reach: 5.4,
   flipCooldown: 0.36,
-  step: 0.18,
+  step: 0.16,
+  flipNudge: 1.6,
 });
 
 const EPS = 1e-6;
@@ -26,8 +27,12 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 export class Player {
   constructor() {
-    this.x = 0;
-    this.y = 0;
+    this.reset(0, 0);
+  }
+
+  reset(x, y) {
+    this.x = x;
+    this.y = y;
     this.vx = 0;
     this.vy = 0;
     this.width = PLAYER.width;
@@ -38,19 +43,12 @@ export class Player {
     this.jumpBuffer = 0;
     this.face = 1;
     this.airTime = 0;
-  }
-
-  reset(x, y) {
-    this.x = x;
-    this.y = y;
-    this.vx = 0;
-    this.vy = 0;
-    this.gravity = 1;
-    this.grounded = false;
-    this.coyote = 0;
-    this.jumpBuffer = 0;
-    this.face = 1;
-    this.airTime = 0;
+    this.walkPhase = 0;
+    this.landT = 0;
+    this.landImpact = 0;
+    this.stepTimer = 0;
+    this.jumped = false;
+    this.landed = false;
   }
 
   get left() {
@@ -146,18 +144,21 @@ export class Player {
   flip(world) {
     if (!this.canFlip(world)) return false;
     this.gravity = -this.gravity;
-    this.vy *= 0.2;
-    this.vx *= 0.65;
+    this.vy = this.gravity * PLAYER.flipNudge;
+    this.vx *= 0.6;
     this.grounded = false;
     this.coyote = 0;
+    this.landT = 0;
     return true;
   }
 
   step(dt, world, command) {
     const gravity = this.gravity;
-    const jumpPressed = command.jump === true;
+    this.jumped = false;
+    this.landed = false;
+    this.landT = Math.max(0, this.landT - dt);
 
-    if (jumpPressed) this.jumpBuffer = PLAYER.jumpBuffer;
+    if (command.jump === true) this.jumpBuffer = PLAYER.jumpBuffer;
     this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
 
     // Walk toward the requested speed; same rules on a floor or a ceiling.
@@ -173,11 +174,17 @@ export class Player {
     this.moveX(world, this.vx * dt);
     const dy = this.vy * dt;
     const hitVertical = this.moveY(world, dy);
-    const landed = hitVertical && dy * gravity > 0;
+    const landing = hitVertical && dy * gravity > 0;
 
-    if (landed) {
+    if (landing) {
+      const impact = Math.min(1, Math.abs(dy) * 4.5);
       this.grounded = true;
       this.coyote = PLAYER.coyote;
+      if (this.airTime > 0.12 && impact > 0.25) {
+        this.landT = 0.18;
+        this.landImpact = impact;
+        this.landed = true;
+      }
       this.airTime = 0;
     } else {
       this.grounded = false;
@@ -192,9 +199,12 @@ export class Player {
       this.jumpBuffer = 0;
       this.coyote = 0;
       this.grounded = false;
-      return true;
+      this.airTime = 0;
+      this.jumped = true;
     }
-    return false;
+
+    if (this.grounded) this.walkPhase += Math.abs(this.vx) * dt * 2.6;
+    return this.jumped;
   }
 
   moveX(world, dx) {

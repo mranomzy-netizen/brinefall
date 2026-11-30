@@ -8,6 +8,7 @@ import {
   T,
   WORLD_W,
   WORLD_H,
+  BRINE_TOP,
   LUMEN_GOAL,
   HARDNESS,
   YIELD,
@@ -21,7 +22,7 @@ import { Sfx } from './audio.js';
 
 const STEP = 1 / 60;
 const SLOT_COUNT = 3;
-const DELIVER_RANGE = 2.6;
+const DELIVER_RANGE = 2.7;
 
 const params = new URLSearchParams(window.location.search);
 const shotParam = params.get('shot');
@@ -57,6 +58,7 @@ const state = {
   mineKey: -1,
   mineProgress: 0,
   mineHardness: 0.3,
+  mineSound: 0,
   target: null,
   nearAnchor: false,
   frozen: false,
@@ -105,6 +107,7 @@ function resetRun(seed, announce = false) {
   state.mineKey = -1;
   state.mineProgress = 0;
   state.mineHardness = 0.3;
+  state.mineSound = 0;
   state.warn = 0;
   state.target = null;
   state.nearAnchor = false;
@@ -114,7 +117,7 @@ function resetRun(seed, announce = false) {
   renderer.pulse = 0;
   renderer.snapTo(player.x, player.y);
   hud.clearToasts();
-  if (announce) say('Dive up: the ceiling is the floor');
+  if (announce) say('Flip up: the ceiling is the floor');
 }
 
 function finish(mode, cause) {
@@ -154,19 +157,21 @@ function tryPlace(target) {
   const x = target.x;
   const y = target.y;
 
-  // A block in the body would push the player through geometry or wedge them in.
   if (player.overlapsCell(x, y)) {
     say('Too close to place');
+    if (!quiet) sfx.play('deny');
     return false;
   }
 
   if (state.slot === 1) {
     if (state.inv.shale <= 0) {
       say('No shale left');
+      if (!quiet) sfx.play('deny');
       return false;
     }
     if (!world.place(x, y, T.SHALE)) {
       say('Needs a solid edge');
+      if (!quiet) sfx.play('deny');
       return false;
     }
     state.inv.shale -= 1;
@@ -179,10 +184,12 @@ function tryPlace(target) {
   if (state.slot === 2) {
     if (state.inv.seed <= 0) {
       say('No seeds left');
+      if (!quiet) sfx.play('deny');
       return false;
     }
     if (!world.plantSeed(x, y)) {
       say('Seeds need salt-moss');
+      if (!quiet) sfx.play('deny');
       return false;
     }
     state.inv.seed -= 1;
@@ -213,8 +220,14 @@ function handleMining(dt, target) {
     state.mineKey = key;
     state.mineProgress = 0;
     state.mineHardness = HARDNESS[type] || 0.3;
+    state.mineSound = 0;
   }
   state.mineProgress += dt;
+  state.mineSound -= dt;
+  if (state.mineSound <= 0) {
+    state.mineSound = 0.18;
+    if (!quiet) sfx.play('mine');
+  }
   if (state.mineProgress < state.mineHardness) return;
 
   const mined = world.mine(target.x, target.y);
@@ -241,6 +254,7 @@ function nearAnchor() {
 function deliverLumen() {
   if (!nearAnchor()) {
     if (state.inv.lumen > 0) say('Carry lumen to the anchor');
+    else say('The anchor is home');
     return;
   }
   if (state.inv.lumen <= 0) {
@@ -249,7 +263,7 @@ function deliverLumen() {
   }
   state.inv.lumen -= 1;
   state.charge += 1;
-  renderer.pulse = Math.max(renderer.pulse, 0.6);
+  renderer.pulse = Math.max(renderer.pulse, 0.7);
   if (!quiet) sfx.play('deliver');
   if (state.charge >= state.goal) {
     finish('win');
@@ -265,7 +279,8 @@ function updateTarget(target) {
   let kind = 'blocked';
   if (isMineableType(type)) kind = 'mine';
   else if (type === T.AIR) {
-    if (state.slot !== 3 && player.overlapsCell(target.x, target.y)) kind = 'blocked';
+    if (state.slot === 3) kind = 'blocked';
+    else if (player.overlapsCell(target.x, target.y)) kind = 'blocked';
     else if (state.slot === 2 && world.touchesMoss(target.x, target.y)) kind = 'seed';
     else if (state.slot === 1 && world.touchesSolid(target.x, target.y)) kind = 'place';
   }
@@ -274,25 +289,29 @@ function updateTarget(target) {
 
 function checkOutcome() {
   if (state.mode !== 'play') return;
-  if (player.y > WORLD_H + 2) return finish('fall', 'Dropped past the rooted island into open sky');
-  if (player.y < -3) return finish('fall', 'Fell up past the hanging island');
-  if (player.x < -4 || player.x > WORLD_W + 4) return finish('fall', 'Drifted out of the slice');
-  const cx = Math.floor(player.x);
-  const cy = Math.floor(player.bottom);
-  if (world.isBrine(cx, cy)) finish('fall', 'The brine closed over you');
+  if (player.bottom < 0) return finish('fall', 'Fell up past the hanging island into open sky');
+  if (player.top > WORLD_H) return finish('fall', 'Dropped past the rooted island into open sky');
+  if (player.right < 0 || player.left > WORLD_W) return finish('fall', 'Drifted out of the slice');
+
+  const range = player.cellRange();
+  for (let y = range.y0; y <= range.y1; y++) {
+    for (let x = range.x0; x <= range.x1; x++) {
+      if (world.isBrine(x, y)) return finish('fall', 'The brine closed over you');
+    }
+  }
 }
 
 function drainEvents() {
   for (const event of world.events) {
     if (event.kind === 'crumbling') {
-      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, event.block, 5);
+      renderer.spawnDust(event.x + 0.5, event.y + 0.5, 3);
       if (!quiet) sfx.play('crumble');
     } else if (event.kind === 'crumbled') {
-      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, event.block, 18);
+      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, event.block, 16);
     } else if (event.kind === 'mined') {
-      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, event.block, 9);
+      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, event.block, 8);
     } else if (event.kind === 'grown') {
-      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, T.GROWN, 10);
+      renderer.spawnBurst(event.x + 0.5, event.y + 0.5, T.GROWN, 9);
       if (!quiet) sfx.play('grow');
     }
   }
@@ -316,15 +335,11 @@ function stepSim(dt, intent) {
       resetRun(state.seed, true);
       return;
     }
-    // A live, drifting world behind the title; nothing the player owns erodes.
-    world.update(dt, new Set(), { x: player.x, y: player.y });
-    drainEvents();
-    renderer.updateParticles(dt, 1);
+    // The title world keeps its shape; only the fog, motes and sea drift.
     return;
   }
 
   if (state.mode === 'win' || state.mode === 'fall') {
-    // A click or Enter on an end screen is the same way forward as R.
     if (intent.start) {
       resetRun(state.seed, true);
       return;
@@ -341,6 +356,10 @@ function stepSim(dt, intent) {
   if (intent.flip) tryFlip();
 
   player.step(dt, world, { move: intent.move, jump: intent.jump });
+  if (player.landed) {
+    const feetY = player.gravity > 0 ? player.bottom : player.top;
+    renderer.spawnDust(player.x, feetY, Math.round(3 + player.landImpact * 5));
+  }
 
   if (intent.mine) handleMining(dt, intent.target);
   else {
@@ -351,8 +370,10 @@ function stepSim(dt, intent) {
   state.nearAnchor = nearAnchor();
   if (intent.deliver) deliverLumen();
 
-  world.update(dt, player.supportCells(), { x: player.x, y: player.y }, player.bodyCells());
-  drainEvents();
+  if (state.mode === 'play') {
+    world.update(dt, player.supportCells(), { x: player.x, y: player.y }, player.bodyCells());
+    drainEvents();
+  }
   renderer.updateParticles(dt, state.gravity);
 
   state.warn = world.countCrumbleNear(player.x, player.y, 7);
@@ -384,101 +405,123 @@ function advance(count, script) {
   }
 }
 
-function plantNearby(limit, blocked) {
-  let planted = 0;
-  const spots = world.seedSpotsNear(player.x, player.y - 1.5, 8, 10, blocked);
-  const previous = state.slot;
-  state.slot = 2;
-  for (const spot of spots) {
-    if (planted >= limit) break;
-    if (!player.canReach(spot.x, spot.y)) continue;
-    if (blocked && blocked.has(spot.y * WORLD_W + spot.x)) continue;
-    if (tryPlace({ x: spot.x, y: spot.y })) planted += 1;
+function walkToX(targetX, maxSteps = 360) {
+  let stall = 0;
+  let last = player.x;
+  for (let i = 0; i < maxSteps && Math.abs(player.x - targetX) > 0.45; i++) {
+    const dir = player.x < targetX ? 1 : -1;
+    advance(1, () => ({ move: dir, jump: stall > 18 }));
+    if (Math.abs(player.x - last) < 0.0005) stall++;
+    else stall = 0;
+    last = player.x;
+    if (stall > 70) break;
   }
-  state.slot = previous;
-  return planted;
 }
 
-/** The lowest lumen in the hanging shell, so it can be reached from the ceiling. */
-function hangingLumen() {
-  let best = null;
-  for (let y = 0; y < WORLD_H / 2; y++) {
-    for (let x = 0; x < WORLD_W; x++) {
-      if (world.get(x, y) !== T.LUMEN) continue;
-      const near = Math.abs(x + 0.5 - WORLD_W / 2);
-      if (!best || y > best.y || (y === best.y && near < best.near)) {
-        best = { x, y, near };
-      }
+function mineCell(cell, ticks = 60) {
+  for (let i = 0; i < ticks; i++) {
+    if (!isMineableType(world.get(cell.x, cell.y))) return;
+    advance(1, () => ({ mine: true, target: { x: cell.x, y: cell.y } }));
+  }
+}
+
+/** Empty cells under ceiling moss that the body is not standing in. */
+function ceilingSeedSpots(limit = 8) {
+  const spots = [];
+  const cx = Math.floor(player.x);
+  const cy = Math.floor(player.centerY ?? player.y);
+  for (let x = cx - 6; x <= cx + 6; x++) {
+    for (let y = cy - 2; y <= cy + 3; y++) {
+      if (world.get(x, y) !== T.AIR) continue;
+      if (world.get(x, y - 1) !== T.SALT) continue;
+      if (player.overlapsCell(x, y)) continue;
+      if (!player.canReach(x, y)) continue;
+      const dx = x + 0.5 - player.x;
+      const dy = y + 0.5 - player.y;
+      spots.push({ x, y, d: dx * dx + dy * dy });
     }
   }
-  return best;
+  spots.sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x);
+  return spots.slice(0, limit);
+}
+
+function plantAt(spot) {
+  if (!spot) return false;
+  if (state.inv.seed <= 0) return false;
+  const previous = state.slot;
+  state.slot = 2;
+  const ok = tryPlace({ x: spot.x, y: spot.y });
+  state.slot = previous;
+  return ok;
+}
+
+function settleGrounded(limit = 360) {
+  for (let i = 0; i < limit; i++) {
+    advance(1);
+    if (player.grounded && i > 4) return true;
+  }
+  return false;
 }
 
 /**
- * Mine the one lumen in the rooted shell and carry it to the anchor. Every part
- * of this uses the real step function — walking, mining, inventory and E — so
- * the staged run has genuinely earned its first point of beacon progress.
+ * Mine the one lumen in the rooted shell, walk back to the anchor and deposit
+ * it. Every part of this goes through the real step function — walking, mining,
+ * inventory and E — so the staged run has earned its beacon progress.
  */
 function stageFirstDeposit() {
-  const rootLumen = world.mineableNear(player.x, player.y, T.LUMEN, 12);
-  if (!rootLumen) return;
+  const rootLumen = world.mineableNear(player.x, player.y, T.LUMEN, 14);
+  if (!rootLumen) return false;
 
-  let guard = 0;
-  while (!player.canReach(rootLumen.x, rootLumen.y) && guard < 240) {
-    const dir = rootLumen.x + 0.5 > player.x ? 1 : -1;
-    advance(1, () => ({ move: dir }));
-    guard++;
-  }
-  advance(30, () => ({ mine: true, target: { x: rootLumen.x, y: rootLumen.y } }));
+  walkToX(rootLumen.x + 0.5, 420);
+  mineCell(rootLumen, 80);
 
-  guard = 0;
-  while (!nearAnchor() && guard < 240) {
-    const dir = world.anchor.x > player.x ? 1 : -1;
-    advance(1, () => ({ move: dir }));
-    guard++;
+  walkToX(world.anchor.x - 1.4, 420);
+  if (!nearAnchor()) walkToX(world.anchor.x + 1.4, 180);
+  if (!nearAnchor()) {
+    advance(20, () => ({ jump: true }));
+    walkToX(world.anchor.x - 1.2, 120);
   }
   advance(1, () => ({ deliver: true }));
-}
-
-function stageStart() {
-  resetRun(seedValue);
-  player.reset(world.spawn.x, 104);
-  tryFlip();
-  advance(150);
-  state.mode = 'title';
-  state.frozen = true;
-  renderer.snapTo(player.x, player.y - 6);
+  return state.charge > 0;
 }
 
 /** A real mid-run state on the hanging island's underside, left running. */
 function stagePlayRun() {
   resetRun(seedValue);
   stageFirstDeposit();
-  const lumen = hangingLumen();
-  player.reset(lumen ? lumen.x + 2 : world.spawn.x, 104);
-  tryFlip();
-  advance(190);
 
-  plantNearby(2, player.supportCells());
-  advance(84);
+  if (state.gravity > 0) tryFlip();
+  settleGrounded(420);
 
-  const grown = world.mineableNear(player.x, player.y, T.GROWN, 4.6);
-  if (grown) advance(24, () => ({ mine: true, target: { x: grown.x, y: grown.y } }));
-
-  plantNearby(1, player.supportCells());
-
-  if (lumen && player.canReach(lumen.x, lumen.y)) {
-    advance(32, () => ({ mine: true, target: { x: lumen.x, y: lumen.y } }));
+  // A bridge in two passes: two grown blocks, then a fresh sprout beside them.
+  const first = ceilingSeedSpots(10);
+  let planted = 0;
+  for (const spot of first) {
+    if (planted >= 2) break;
+    if (plantAt(spot)) planted += 1;
   }
+  advance(84);
+  const second = ceilingSeedSpots(8);
+  if (second.length > 0) plantAt(second[0]);
+  advance(28);
 
-  advance(16, () => ({ move: -1 }));
-  advance(10, () => ({ move: 0 }));
+  // Carry one lumen down from the ceiling.
+  const lumen = world.mineableNear(player.x, player.y, T.LUMEN, PLAYER.reach - 0.2);
+  if (lumen) mineCell(lumen, 70);
+
+  advance(4);
+}
+
+function stageStart() {
+  resetRun(seedValue);
+  state.frozen = true;
+  renderer.snapTo(WORLD_W / 2, 117);
 }
 
 function stagePlay() {
   stagePlayRun();
   state.frozen = true;
-  renderer.snapTo(player.x, player.y - 1.5);
+  renderer.snapTo(player.x, player.y);
 }
 
 /** True when the player has open air under their feet, not a drip to stand on. */
@@ -488,23 +531,32 @@ function clearDropBelow() {
   return !world.solid(x, y) && !world.solid(x, y + 1) && !world.solid(x, y + 2);
 }
 
+function walkOff(dir, limit) {
+  let guard = 0;
+  while (state.mode === 'play' && guard < limit) {
+    advance(6, () => ({ move: dir, jump: true }));
+    guard += 6;
+  }
+}
+
 function stageEnd() {
   stagePlayRun();
 
-  // Step clear of any drip, flip back down, then walk off the rooted rim.
+  // Come back down, hand the lumen over, then walk off the rooted rim into the brine.
+  if (state.gravity < 0) tryFlip();
+  settleGrounded(480);
+  if (nearAnchor() && state.inv.lumen > 0) advance(1, () => ({ deliver: true }));
+
   let guard = 0;
-  while (guard < 240 && !clearDropBelow()) {
-    advance(8, () => ({ move: 1 }));
-    guard += 8;
-  }
-
-  tryFlip();
-  advance(300);
-
-  guard = 0;
-  while (state.mode === 'play' && guard < 900) {
+  while (state.mode === 'play' && guard < 420) {
     advance(4, () => ({ move: 1 }));
     guard += 4;
+  }
+  if (state.mode === 'play') walkOff(-1, 1200);
+  if (state.mode === 'play') walkOff(1, 1800);
+  if (state.mode === 'play') {
+    // Last resort: step off any edge into the sea.
+    walkOff(state.gravity > 0 ? -1 : 1, 900);
   }
 
   state.frozen = true;
@@ -598,6 +650,7 @@ if (shotName) {
 } else {
   state.mode = 'title';
   hud.sync(state);
+  renderer.snapTo(WORLD_W / 2, 117);
   renderer.draw(world, player, state, null);
 }
 

@@ -37,8 +37,8 @@ function makeSlot(def, position) {
   name.className = 'slot-name';
   name.textContent = def.name;
 
-  top.append(key, swatch);
-  node.append(top, count, name);
+  top.append(key, swatch, count);
+  node.append(top, name);
   return { node, count, def };
 }
 
@@ -47,6 +47,7 @@ export class Hud {
     this.lumen = document.getElementById('lumen');
     this.timer = document.getElementById('timer');
     this.seeds = document.getElementById('seeds');
+    this.carry = document.getElementById('carry');
     this.warn = document.getElementById('warn');
     this.deposit = document.getElementById('deposit');
     this.arrow = document.getElementById('grav-arrow');
@@ -79,7 +80,9 @@ export class Hud {
     while (this.toastsRoot.children.length > 3) this.toastsRoot.removeChild(this.toastsRoot.firstChild);
     window.setTimeout(() => {
       node.classList.add('out');
-      window.setTimeout(() => node.remove(), 420);
+      window.setTimeout(() => {
+        if (node.parentNode) node.remove();
+      }, 420);
     }, 2600);
   }
 
@@ -103,6 +106,12 @@ export class Hud {
     if (last.seeds !== seedText) {
       this.seeds.textContent = seedText;
       last.seeds = seedText;
+    }
+    const carryText = state.inv.lumen > 0 ? String(state.inv.lumen) : '—';
+    if (last.carry !== carryText) {
+      this.carry.textContent = carryText;
+      this.carry.classList.toggle('empty', state.inv.lumen === 0);
+      last.carry = carryText;
     }
     if (last.gravity !== state.gravity) {
       this.arrow.textContent = state.gravity > 0 ? '\u2193' : '\u2191';
@@ -145,15 +154,15 @@ export class Hud {
       slot.node.classList.toggle('empty', count === 0);
     }
 
-    const playing = state.mode === 'play' || state.mode === 'win' || state.mode === 'fall';
+    const playing = state.mode !== 'title';
     if (last.playing !== playing) {
-      this.slotsRoot.hidden = !playing;
       this.slotsRoot.style.display = playing ? 'flex' : 'none';
       last.playing = playing;
     }
     if (last.mode !== state.mode) {
       this.titleScreen.hidden = state.mode !== 'title';
       this.endScreen.hidden = state.mode !== 'win' && state.mode !== 'fall';
+      document.body.dataset.mode = state.mode;
       last.mode = state.mode;
     }
   }
