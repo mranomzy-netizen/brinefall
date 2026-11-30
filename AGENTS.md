@@ -2,8 +2,8 @@
 
 The build guide for this entry. Read it before writing code and keep it true as the game changes.
 
-Repository root: `C:\dev\brinefall`. The kit at `C:\dev\kit\make-minecraft-01-kit` is read-only
-reference: never edit, move or delete anything in it.
+Repository root: this directory (the recorded checkout). The kit at `../make-minecraft-01-kit`
+is read-only reference: never edit, move or delete anything in it.
 
 Init has already run here, in this session, before any game file was written. Anchor:
 `e25a95db6da7c8302522039fa146c9f4b65f0d1e` (drand round 34368388). The root commit holds only
@@ -61,7 +61,8 @@ game/
   audio.js              zero-asset WebAudio cues; no-op in headless and ?shot runs
 screenshots/            3 real browser JPEGs (section 6)
 shots.json              the scene behind each screenshot, in cover order
-main.ts                 hands the entry in: copies game/ and screenshots/, writes dossier.json
+knowledge.md            concise project facts, commands and gotchas for later sessions
+main.ts                 hands the entry in: checks, cleans, copies game/ and screenshots/, writes dossier.json
 serve.ts                dev-only static server for game/
 vendor/makefun-game.ts  the kit's dossier library, byte-identical, never edited
 ```
@@ -105,7 +106,8 @@ gravity is. Outside the grid is void. The camera follows the player with a clamp
 - A planted seed runs `GROW_TIME` (1.2 s) as a visible, pass-through sprout. Mining it
   cancels growth and returns the seed.
 - On maturity it becomes a solid `grown` block at that cell: mineable, and equal to any solid for
-  support. Growth never overwrites a solid cell and never triggers inside the player.
+  support. Growth never overwrites a solid cell, and a sprout whose cell the player's body still
+  overlaps holds at its last moment (rechecked every 0.05 s) until the body clears.
 - Growth is strictly local — one seed, one block, no spread. `MAX_GROWING_PER_ISLAND` (12) caps
   concurrent sprouts on each island so the world cannot be flooded.
 - Mining a grown block returns one seed, making a kept platform slowly renewable. That is the
@@ -122,8 +124,9 @@ gravity is. Outside the grid is void. The camera follows the player with a clamp
   makes fast planting feel good. Grown and placed blocks are re-anchored when they are created, so
   a bridge tied back to a core never crumbles.
 - A block the player is standing on or directly under never crumbles on the tick the player enters
-  it; the timer is at least `CRUMBLE_TIME`, `MAX_ACTIVE_CRUMBLE` (8) blocks warn at once, and at most
-  `MAX_CRUMBLE_PER_STEP` (2) let go per step.
+  it; the timer is at least `CRUMBLE_TIME`, `MAX_ACTIVE_CRUMBLE` (8) blocks warn at once, warnings
+  start with the nearest rim (ties by cell index), and at most `MAX_CRUMBLE_PER_STEP` (2) let go per
+  step.
 - Erosion moves from rim inward and stops at anchored mass, so islands wear away during a run but
   never dissolve.
 
@@ -147,8 +150,8 @@ gravity is. Outside the grid is void. The camera follows the player with a clamp
 - **Fall:** touching brine or leaving the world through either open edge. Falling debris is only a
   visual burst; it does not damage the player. The fall screen names the cause, with the same stats
   and restart.
-- Restart returns to a fresh run on the same seed; `R` restarts from either end screen. No dead
-  ends, no soft locks: every state has a way forward.
+- Restart returns to a fresh run on the same seed; `R`, `Enter` or a click restarts from either
+  end screen. No dead ends, no soft locks: every state has a way forward.
 
 ## 4. Controls, HUD & Screenshot Scenes
 
@@ -162,7 +165,7 @@ gravity is. Outside the grid is void. The camera follows the player with a clamp
 | `E` | deposit lumen when near the anchor |
 | `1`–`3`, wheel | select inventory slot |
 | `R` | restart (any time, and from win/fall) |
-| `Enter` or click | start from the title |
+| `Enter` or click | start from the title; restart from win/fall |
 
 The pointer maps through the camera to a grid cell, and the targeted cell is outlined, so mining
 and placing always act where the cursor is.
@@ -174,7 +177,8 @@ overlay styled in `index.html` and updated in `hud.js`; the canvas world stays a
 scale so screenshots remain legible.
 
 **Screens.** Title: name, one-line premise, control hint, "Press Enter", over a live drifting
-version of the seeded world. Play: world and HUD. Win/Fall: stats, one-line cause, restart.
+version of the seeded world. Play: world and HUD. Win/Fall: stats, one-line cause and "Press R or
+click to run again"; the end screen takes the same restart from either input.
 
 **Screenshot scenes.** `main.js` reads `?shot=start|play|end&seed=N`:
 
@@ -237,9 +241,11 @@ Rules for capture:
 
 ## 7. Dossier & Output Pipeline
 
-`main.ts` (Node 22/26, standard library only, at the repository root) is the hand-in: it copies
-`game/` and `screenshots/` into the output directory and writes `dossier.json` through
-`buildDossier` from `vendor/makefun-game.ts`.
+`main.ts` (Node 22/26, standard library only, at the repository root) is the hand-in: it checks
+that `index.html` and the seven modules are present and that `screenshots/` holds 3 or 4 images,
+clears `game/`, `screenshots/` and `dossier.json` from the output directory, copies both trees in,
+and writes `dossier.json` through `buildDossier` from `vendor/makefun-game.ts`. The clean copy makes
+a local rerun byte-identical to the gate's fresh `/output`.
 
 Run it exactly as the kit does:
 
@@ -307,8 +313,10 @@ The simulation must stay bounded and recoverable in every one of these cases.
   large collapse does not stall the frame or empty an island instantly.
 - **Seed growth limits.** Cap concurrent sprouts per island (`MAX_GROWING_PER_ISLAND`), never start
   growth in an occupied cell or on the player's cells, cancel on mine, and refund exactly one seed.
-  A seed whose salt-moss support is destroyed mid-growth still matures at its own cell; anchoring is
-  recomputed on planting and on maturity, so a bridge connected to a core stays put.
+  A mature sprout whose cell still overlaps the body waits in 0.05 s checks rather than turning
+  solid inside the player. A seed whose salt-moss support is destroyed mid-growth still matures at
+  its own cell; anchoring is recomputed on planting and on maturity, so a bridge connected to a core
+  stays put.
 - **Determinism.** The simulation never calls `Math.random`, `Date.now` or anything else
   wall-clock. All randomness comes from the seeded PRNG in `world.js`, and the step count is the
   only clock. Shot staging must reach the same frame on the same seed and build, or the screenshots
@@ -332,8 +340,24 @@ Run in this order, and stop at the first failure.
 3. **Build the output.** `mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts`, then check
    `out/dossier.json` and `out/game/`, `out/screenshots/` as in section 7. Run it twice and confirm
    identical bytes.
-4. **Commit.** Commit the game, screenshots, `shots.json`, `main.ts`, `serve.ts`, `LICENSE` and this
-   file. `out/` stays out. Leave no unrelated changes and no kit files in the commit.
+
+   Local simulation checks used for this build, run from the repository root with throwaway
+   scripts that import only `game/world.js` and `game/player.js` (never `main.js`, which needs the
+   DOM):
+
+   - `node --check` on every `game/*.js` module.
+   - Two 600-tick runs at the same seed, hashing cells, growth timers, crumble timers and the player
+     body: identical hashes.
+   - A grown-block anchoring script: plant on salt-moss, run past `GROW_TIME`, confirm the cell is
+     `grown` and anchored, confirm a sprout under the body waits, and confirm the 12-sprout island
+     cap.
+   - `main.ts` twice into two output dirs: identical `dossier.json` bytes.
+   - Screenshot size and dimension check before commit (JPEG/PNG, at most 256 KiB, long side at
+     most 1280, short side at least 480).
+
+4. **Commit.** Commit the game, screenshots, `shots.json`, `main.ts`, `serve.ts`, `LICENSE`,
+   `knowledge.md`, `AGENT.md` and this file. `out/` stays out. Leave no unrelated changes and no kit
+   files in the commit.
 5. **Stop the recording cleanly.** `node cli/makefun.mjs record --stop --competition make-minecraft-01`
    and wait for `recording <id> sealed`. Note the id.
 6. **Submit** with the real run facts, as the kit's `RULES.txt` lays out:

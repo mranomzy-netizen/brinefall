@@ -1,5 +1,7 @@
 // Brinefall — the deterministic block world and the rules that mutate it.
 // Pure simulation: this module never touches the DOM, a clock or Math.random.
+// Everything random comes from the seeded PRNG below, and the callers' fixed
+// step is the only clock, so equal seeds and inputs give equal worlds.
 
 export const WORLD_W = 96;
 export const WORLD_H = 152;
@@ -17,7 +19,7 @@ export const T = Object.freeze({
   BRINE: 7,
 });
 
-// Indexed by block type.
+// Indexed by block type. Brine is a region, never solid and never mineable.
 const SOLID = [false, true, true, true, false, true, true, false];
 const MINEABLE = [false, false, true, true, true, true, true, false];
 
@@ -85,6 +87,7 @@ export class World {
     return { x: index % WORLD_W, y: (index / WORLD_W) | 0 };
   }
 
+  /** The one bounds helper: outside the grid is air for collision and queries alike. */
   get(x, y) {
     return this.inBounds(x, y) ? this.cells[y * WORLD_W + x] : T.AIR;
   }
@@ -233,7 +236,6 @@ export class World {
       }
       if (this.get(sx + dir * 3, sy - 1) === T.AIR) this.set(sx + dir * 3, sy - 1, T.LUMEN);
     }
-
   }
 
   /** Solid cells connected to a core through four-neighbour chains stay put. */
@@ -274,7 +276,8 @@ export class World {
    * A rim block is exposed on a horizontal face and also on a vertical one:
    * the corners and edges of an island, never its flat face. Unanchored blocks
    * go as soon as any face is open. Grown blocks are player construction and
-   * stay put while they are anchored, so a bridge is worth building.
+   * stay put while they are anchored, so a bridge tied to a core is worth
+   * building; a grown bridge that never reaches the core still erodes.
    */
   isRim(x, y, index, block) {
     const left = this.solid(x - 1, y);
@@ -289,6 +292,7 @@ export class World {
 
   // ------------------------------------------------------------------ mutations
 
+  /** Plant one carried seed on salt-moss. Growth is local: one seed, one block. */
   plantSeed(x, y) {
     if (!this.inBounds(x, y)) return false;
     const index = this.index(x, y);
@@ -301,6 +305,7 @@ export class World {
     return true;
   }
 
+  /** Place a carried block against solid support. */
   place(x, y, type) {
     if (!this.inBounds(x, y)) return false;
     const index = this.index(x, y);
@@ -312,6 +317,7 @@ export class World {
     return true;
   }
 
+  /** Mine one block. Mining a sprout cancels growth and yields its seed back. */
   mine(x, y) {
     if (!this.inBounds(x, y)) return null;
     const index = this.index(x, y);
@@ -384,16 +390,21 @@ export class World {
   /**
    * Advance growth and edge erosion by dt seconds.
    * `support` is the set of cell indices the player occupies or leans on; those
-   * blocks never start crumbling on that step. `focus` is where the player is:
-   * warnings start near it first, so the erosion being shown is the one that
-   * matters, and only a handful shake at any moment.
+   * blocks never start crumbling on that step. `occupied` is exactly the body's
+   * cells: a sprout under the player holds at its last moment instead of
+   * turning solid inside them. `focus` is where the player is, so warnings
+   * start with the nearest rim and only a handful of blocks shake at once.
    */
-  update(dt, support, focus = null) {
-    // Seeds sprout, then set.
+  update(dt, support, focus = null, occupied = null) {
+    // Seeds sprout, then set. A mature cell that the body still overlaps waits.
     for (const [index, left] of this.grow) {
       const remaining = left - dt;
       if (remaining > 0) {
         this.grow.set(index, remaining);
+        continue;
+      }
+      if (occupied && occupied.has(index)) {
+        this.grow.set(index, 0.05);
         continue;
       }
       this.grow.delete(index);
@@ -433,6 +444,18 @@ export class World {
         (dx * dx + dy * dy <= focusR2 ? near : far).push(index);
       }
     }
+
+    // Nearest first, then by index, so the warnings shown are the ones that
+    // matter and the order never depends on map iteration.
+    const byDistance = (a, b) => {
+      const ax = (a % WORLD_W) + 0.5 - focusX;
+      const ay = ((a / WORLD_W) | 0) + 0.5 - focusY;
+      const bx = (b % WORLD_W) + 0.5 - focusX;
+      const by = ((b / WORLD_W) | 0) + 0.5 - focusY;
+      return ax * ax + ay * ay - (bx * bx + by * by) || a - b;
+    };
+    near.sort(byDistance);
+    far.sort(byDistance);
 
     const due = [];
     for (const [index, left] of this.crumble) {

@@ -1,4 +1,4 @@
-// Brinefall, a make-minecraft-01 entry (Node 22, standard library only): the game is this
+// Brinefall, a make-minecraft-01 entry (Node 22/26, standard library only): the game is this
 // directory's game/ folder, plain static files a desktop browser loads offline (game/index.html
 // and its ES modules, no library and no network request), and this program hands it in. It copies
 // game/ and screenshots/ from beside this file to /output and writes /output/dossier.json, the
@@ -10,10 +10,13 @@
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+//
+// The output directory is cleaned of the two trees and the dossier first, so a second run writes
+// the same bytes as the first even if a stale file was left there.
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, openSync, readSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTES, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
@@ -21,10 +24,55 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// The output is cleared before it is written, so never let it be the repository itself.
+if (resolve(out) === resolve(here)) {
+  console.error('main.ts: MAKEFUN_OUTPUT_DIR must not be the repository root');
+  process.exit(1);
+}
+
+// The modules index.html loads in order, plus the page itself. A missing one would still produce a
+// dossier, so refuse it here with a message a local run can read.
+const REQUIRED_GAME = ['index.html', 'main.js', 'world.js', 'player.js', 'input.js', 'render.js', 'hud.js', 'audio.js'];
+
+function fail(message: string): never {
+  console.error('main.ts: ' + message);
+  process.exit(1);
+}
+
+for (const name of REQUIRED_GAME) {
+  const path = join(here, 'game', name);
+  let stat;
+  try {
+    stat = lstatSync(path);
+  } catch {
+    fail(`game/${name} is missing (the game is game/index.html and its ES modules)`);
+  }
+  if (!stat.isFile()) fail(`game/${name} is not a regular file`);
+}
+
+let shotNames: string[] = [];
+try {
+  shotNames = readdirSync(join(here, 'screenshots'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && !entry.name.startsWith('.'))
+    .map((entry) => entry.name)
+    .sort();
+} catch {
+  fail('screenshots/ is missing (it holds 3 or 4 real browser images, the first by name the cover)');
+}
+if (shotNames.length < 3 || shotNames.length > 4) {
+  fail(`screenshots/ holds ${shotNames.length} images (it needs 3 or 4; the first by name is the cover)`);
+}
+
+// Clean build output: the gate runs in a fresh /output, and a local rerun should match it.
+for (const name of ['game', 'screenshots']) {
+  rmSync(join(out, name), { recursive: true, force: true });
+}
+rmSync(join(out, 'dossier.json'), { force: true });
+
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game

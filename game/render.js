@@ -1,4 +1,6 @@
-// Brinefall — the 2D canvas renderer. Reads the world and the run state; never mutates them.
+// Brinefall — the 2D canvas renderer. Reads the world and the run state; never
+// mutates them. Every visual effect is derived from the fixed step and hash2,
+// so a staged frame is identical on the same seed and build.
 
 import { T, WORLD_W, WORLD_H, BRINE_TOP, CRUMBLE_TIME, hash2 } from './world.js';
 
@@ -151,6 +153,7 @@ export class Renderer {
       p.vx *= 1 - 1.8 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      if (p.y < -4 || p.y > WORLD_H + 4) list.splice(i, 1);
     }
     this.pulse = Math.max(0, this.pulse - dt * 2.4);
   }
@@ -169,6 +172,7 @@ export class Renderer {
     this.drawMotes(state, s);
     this.drawBrine(state, s);
     this.drawBlocks(world, state, s);
+    this.drawBeacon(world, state, s);
     this.drawParticles(s);
 
     this.drawPlayer(player, state, s);
@@ -191,6 +195,7 @@ export class Renderer {
       const px = x * s;
       const py = y * s;
       if (px < this.camX * s - 40 || px > (this.camX + this.camW) * s + 40) continue;
+      if (py < this.camY * s - 40 || py > (this.camY + this.camH) * s + 40) continue;
       ctx.globalAlpha = m.a;
       ctx.fillStyle = '#bfe9e2';
       ctx.beginPath();
@@ -254,6 +259,45 @@ export class Renderer {
     ctx.fill();
   }
 
+  /** The rooted anchor: a faint lumen shaft that grows with the charge. */
+  drawBeacon(world, state, s) {
+    const ctx = this.ctx;
+    const anchor = world.anchor;
+    const cx = anchor.x * s;
+    const cy = anchor.y * s;
+    if (cx < this.camX * s - s * 4 || cx > (this.camX + this.camW) * s + s * 4) return;
+    if (cy < this.camY * s - s * 8 || cy > (this.camY + this.camH) * s + s * 4) return;
+
+    const t = state.tick * 0.016;
+    const charge = state.goal > 0 ? clamp(state.charge / state.goal, 0, 1) : 0;
+    const pulse = 0.5 + Math.sin(t * 1.8) * 0.2;
+    const height = s * (2.4 + charge * 4);
+    const strength = 0.07 + charge * 0.16;
+
+    const beam = ctx.createLinearGradient(0, cy - height, 0, cy);
+    beam.addColorStop(0, 'rgba(255,201,107,0)');
+    beam.addColorStop(0.7, 'rgba(255,201,107,' + (strength * 0.7).toFixed(3) + ')');
+    beam.addColorStop(1, 'rgba(255,214,140,' + strength.toFixed(3) + ')');
+    ctx.fillStyle = beam;
+    ctx.fillRect(cx - s * 0.32, cy - height, s * 0.64, height);
+
+    ctx.strokeStyle = 'rgba(255,225,160,' + (0.2 + pulse * 0.35 + charge * 0.15).toFixed(3) + ')';
+    ctx.lineWidth = Math.max(1, s * 0.05);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, s * (0.62 + charge * 0.5 + Math.sin(t * 1.1) * 0.06), s * 0.2, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (let i = 0; i < 4; i++) {
+      const rise = ((t * (0.5 + i * 0.11) + hash2(i, 2, 9)) % 1) * height;
+      const spread = (hash2(i, 3, 9) - 0.5) * s * 0.5;
+      ctx.globalAlpha = (0.5 - rise / height * 0.45) * (0.4 + charge);
+      ctx.fillStyle = '#ffe0a0';
+      const size = Math.max(1, s * 0.06);
+      ctx.fillRect(cx + spread, cy - rise, size, size);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   drawBlocks(world, state, s) {
     const ctx = this.ctx;
     const x0 = Math.max(0, Math.floor(this.camX) - 1);
@@ -282,14 +326,14 @@ export class Renderer {
         else if (type === T.LUMEN) this.drawLumen(px, py, s, h, t);
         else if (type === T.SEED) this.drawSeed(world, x, y, px, py, s, t);
 
-        if (world.crumble.has(y * WORLD_W + x)) this.drawStress(px, py, s, world.crumble.get(y * WORLD_W + x));
+        if (warning !== undefined) this.drawStress(px, py, s, warning);
       }
     }
 
     if (state.mineKey >= 0 && state.mineProgress > 0) {
       const mx = (state.mineKey % WORLD_W) * s;
       const my = ((state.mineKey / WORLD_W) | 0) * s;
-      this.drawCracks(mx, my, s, state.mineProgress);
+      this.drawCracks(mx, my, s, state.mineProgress, state.mineHardness);
     }
   }
 
@@ -445,9 +489,9 @@ export class Renderer {
     ctx.fill();
   }
 
-  drawCracks(px, py, s, progress) {
+  drawCracks(px, py, s, progress, hardness = 0.3) {
     const ctx = this.ctx;
-    const level = clamp(progress / 0.5, 0, 1);
+    const level = clamp(progress / Math.max(0.05, hardness), 0, 1);
     ctx.strokeStyle = 'rgba(8,18,22,' + (0.3 + level * 0.45).toFixed(3) + ')';
     ctx.lineWidth = Math.max(1, s * 0.06);
     ctx.beginPath();

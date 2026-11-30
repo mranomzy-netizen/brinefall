@@ -1,5 +1,6 @@
 // Brinefall — keyboard and pointer input, reported as plain intents.
-// One `read()` per fixed simulation step; edges are cleared by `endStep()`.
+// One `read()` per fixed simulation step; edges are cleared by `endStep()` so a
+// tap is consumed exactly once even when several steps run in one frame.
 
 const MOVE_LEFT = new Set(['KeyA', 'ArrowLeft']);
 const MOVE_RIGHT = new Set(['KeyD', 'ArrowRight']);
@@ -14,7 +15,6 @@ export class Input {
     this.held = new Set();
     this.pressed = new Set();
     this.pointer = { x: 0, y: 0, inside: false, left: false, right: false };
-    this.leftPressed = false;
     this.rightPressed = false;
     this.wheel = 0;
     this.bind();
@@ -26,6 +26,7 @@ export class Input {
       if (MOVE_LEFT.has(code) || MOVE_RIGHT.has(code) || JUMP.has(code) || code === 'Space') {
         event.preventDefault();
       }
+      // Auto-repeat must not re-trigger flip, jump, deposit or a restart.
       if (event.repeat) return;
       this.held.add(code);
       if (JUMP.has(code)) this.pressed.add('jump');
@@ -58,7 +59,6 @@ export class Input {
       this.pointer.inside = true;
       if (event.button === 0) {
         this.pointer.left = true;
-        this.leftPressed = true;
         this.pressed.add('start');
       } else if (event.button === 2) {
         this.pointer.right = true;
@@ -74,6 +74,12 @@ export class Input {
       this.pointer.left = false;
       this.pointer.right = false;
     });
+    this.canvas.addEventListener('pointercancel', () => {
+      this.pointer.inside = false;
+      this.pointer.left = false;
+      this.pointer.right = false;
+      this.rightPressed = false;
+    });
     this.canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
     this.canvas.addEventListener(
@@ -85,12 +91,19 @@ export class Input {
       { passive: false }
     );
 
-    window.addEventListener('blur', () => {
-      this.held.clear();
-      this.pointer.left = false;
-      this.pointer.right = false;
-      this.pointer.inside = false;
+    window.addEventListener('blur', () => this.clearHeld());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.clearHeld();
     });
+  }
+
+  clearHeld() {
+    this.held.clear();
+    this.pointer.left = false;
+    this.pointer.right = false;
+    this.pointer.inside = false;
+    this.rightPressed = false;
+    this.wheel = 0;
   }
 
   read() {
@@ -120,7 +133,6 @@ export class Input {
 
   endStep() {
     this.pressed.clear();
-    this.leftPressed = false;
     this.rightPressed = false;
     this.wheel = 0;
   }

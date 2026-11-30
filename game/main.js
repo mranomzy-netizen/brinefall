@@ -1,4 +1,7 @@
 // Brinefall — boot, fixed-step loop, run rules and the ?shot= scenes.
+// main.js owns the run state and the one game object; the other modules exchange
+// plain objects with it. The simulation only ever advances in whole STEPs, so
+// equal seeds and equal inputs give equal frames.
 
 import {
   World,
@@ -53,6 +56,7 @@ const state = {
   warn: 0,
   mineKey: -1,
   mineProgress: 0,
+  mineHardness: 0.3,
   target: null,
   nearAnchor: false,
   frozen: false,
@@ -100,9 +104,11 @@ function resetRun(seed, announce = false) {
   state.cause = '';
   state.mineKey = -1;
   state.mineProgress = 0;
+  state.mineHardness = 0.3;
   state.warn = 0;
   state.target = null;
   state.nearAnchor = false;
+  state.frozen = false;
   state.snapCam = true;
   renderer.particles.length = 0;
   renderer.pulse = 0;
@@ -186,7 +192,7 @@ function tryPlace(target) {
     return true;
   }
 
-  say('Press E at the anchor to deposit');
+  say(nearAnchor() ? 'Press E to deposit' : 'Carry lumen to the anchor');
   return false;
 }
 
@@ -206,9 +212,10 @@ function handleMining(dt, target) {
   if (state.mineKey !== key) {
     state.mineKey = key;
     state.mineProgress = 0;
+    state.mineHardness = HARDNESS[type] || 0.3;
   }
   state.mineProgress += dt;
-  if (state.mineProgress < (HARDNESS[type] || 0.3)) return;
+  if (state.mineProgress < state.mineHardness) return;
 
   const mined = world.mine(target.x, target.y);
   state.mineKey = -1;
@@ -232,9 +239,12 @@ function nearAnchor() {
 
 /** Depositing is an explicit E press at the anchor, not an automatic pickup. */
 function deliverLumen() {
-  if (!nearAnchor()) return;
+  if (!nearAnchor()) {
+    if (state.inv.lumen > 0) say('Carry lumen to the anchor');
+    return;
+  }
   if (state.inv.lumen <= 0) {
-    say('Bring lumen to the anchor');
+    say('No lumen to deposit');
     return;
   }
   state.inv.lumen -= 1;
@@ -306,6 +316,7 @@ function stepSim(dt, intent) {
       resetRun(state.seed, true);
       return;
     }
+    // A live, drifting world behind the title; nothing the player owns erodes.
     world.update(dt, new Set(), { x: player.x, y: player.y });
     drainEvents();
     renderer.updateParticles(dt, 1);
@@ -313,6 +324,11 @@ function stepSim(dt, intent) {
   }
 
   if (state.mode === 'win' || state.mode === 'fall') {
+    // A click or Enter on an end screen is the same way forward as R.
+    if (intent.start) {
+      resetRun(state.seed, true);
+      return;
+    }
     renderer.updateParticles(dt, state.gravity);
     return;
   }
@@ -335,7 +351,7 @@ function stepSim(dt, intent) {
   state.nearAnchor = nearAnchor();
   if (intent.deliver) deliverLumen();
 
-  world.update(dt, player.supportCells(), { x: player.x, y: player.y });
+  world.update(dt, player.supportCells(), { x: player.x, y: player.y }, player.bodyCells());
   drainEvents();
   renderer.updateParticles(dt, state.gravity);
 
@@ -503,6 +519,17 @@ function readIntent() {
 let lastFrame = performance.now();
 let accumulator = 0;
 
+/** Focus loss pauses the clock instead of injecting one giant step. */
+function pauseClock() {
+  accumulator = 0;
+  lastFrame = performance.now();
+}
+
+window.addEventListener('blur', pauseClock);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseClock();
+});
+
 function frame(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
@@ -517,6 +544,8 @@ function frame(now) {
       steps += 1;
     }
     if (steps === 5) accumulator = 0;
+  } else {
+    input.endStep();
   }
 
   renderer.follow(player.x, player.y, dt, state.snapCam || state.frozen);

@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Brinefall</title>
+<meta name="description" content="Brinefall: flip gravity onto an upside-down island, grow block bridges from seeds and carry lumen home before the rims give way." />
+<title>Brinefall — a block sandbox in a drowned sky</title>
 <link rel="icon" href="data:," />
 <style>
   :root {
@@ -341,6 +342,12 @@
     font-size: 11px;
     white-space: pre-wrap;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    #warn.on, #deposit.on { animation: none; opacity: 1; }
+    .toast { animation: none; }
+    #grav-arrow { transition: none; }
+  }
 </style>
 </head>
 <body>
@@ -350,21 +357,21 @@
     <div class="hud-block hud-left">
       <div class="stat"><span class="label">Lumen</span><span id="lumen" class="value">0/8</span></div>
       <div class="stat"><span class="label">Time</span><span id="timer" class="value">0:00</span></div>
-      <div id="warn">Edge giving way</div>
-      <div id="deposit">Press E to deposit lumen</div>
+      <div id="warn" role="status">Edge giving way</div>
+      <div id="deposit" role="status">Press E to deposit lumen</div>
     </div>
     <div class="hud-block hud-right">
-      <div id="grav-row"><span id="grav-arrow">&#8595;</span><span id="grav-label">Gravity down</span></div>
+      <div id="grav-row"><span id="grav-arrow" aria-hidden="true">&#8595;</span><span id="grav-label">Gravity down</span></div>
       <div class="stat"><span class="label">Seeds</span><span id="seeds" class="value">3</span></div>
     </div>
     <div id="slots"></div>
-    <div id="toasts"></div>
+    <div id="toasts" role="status" aria-live="polite"></div>
   </div>
 
   <div id="screen-layer">
-    <section id="screen-title" class="screen">
+    <section id="screen-title" class="screen" aria-labelledby="title-heading">
       <p class="kicker">A block sandbox in a drowned sky</p>
-      <h1>Brinefall</h1>
+      <h1 id="title-heading">Brinefall</h1>
       <p class="premise">
         An island hangs upside down above the brine. Flip gravity to walk its underside,
         plant seeds into salt-moss, and carry lumen back to the anchor before the rims give way.
@@ -383,12 +390,12 @@
       <p class="prompt">Press Enter</p>
     </section>
 
-    <section id="screen-end" class="screen" hidden>
+    <section id="screen-end" class="screen" hidden aria-labelledby="end-title">
       <p id="end-kicker" class="kicker">Run over</p>
       <h2 id="end-title">The brine keeps you</h2>
       <p id="end-cause" class="premise"></p>
       <dl id="end-stats" class="stats"></dl>
-      <p class="prompt">Press R to run again</p>
+      <p class="prompt">Press R or click to run again</p>
     </section>
   </div>
 

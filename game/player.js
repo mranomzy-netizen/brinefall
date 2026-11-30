@@ -1,5 +1,7 @@
 // Brinefall — the player body: gravity-relative movement, collision, flip, reach.
-// Pure simulation; the renderer reads this object but never writes it.
+// Pure simulation; the renderer reads this object but never writes it. Collision
+// follows the body's velocity, never a hardcoded floor, so a ceiling and a floor
+// set the same grounded state when gravity turns over.
 
 import { WORLD_W, WORLD_H } from './world.js';
 
@@ -48,6 +50,7 @@ export class Player {
     this.coyote = 0;
     this.jumpBuffer = 0;
     this.face = 1;
+    this.airTime = 0;
   }
 
   get left() {
@@ -98,6 +101,18 @@ export class Player {
     );
   }
 
+  /** Exactly the cells the body stands in: growth waits rather than set inside them. */
+  bodyCells() {
+    const cells = new Set();
+    const range = this.cellRange();
+    for (let y = range.y0; y <= range.y1; y++) {
+      for (let x = range.x0; x <= range.x1; x++) {
+        cells.add(y * WORLD_W + x);
+      }
+    }
+    return cells;
+  }
+
   /** The cells the body overlaps plus one ring around them. */
   supportCells() {
     const cells = new Set();
@@ -127,6 +142,7 @@ export class Player {
     return !this.overlapsSolid(world);
   }
 
+  /** One world gravity sign, flipped in place. Refused inside a solid cell. */
   flip(world) {
     if (!this.canFlip(world)) return false;
     this.gravity = -this.gravity;
@@ -169,6 +185,8 @@ export class Player {
       this.airTime += dt;
     }
 
+    // Jump away from whatever the current floor is, with the same buffer and
+    // coyote time whether that floor is under the feet or over the head.
     if (this.jumpBuffer > 0 && (this.grounded || this.coyote > 0)) {
       this.vy = -gravity * PLAYER.jump;
       this.jumpBuffer = 0;

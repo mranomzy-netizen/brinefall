@@ -1,4 +1,5 @@
-// Brinefall — the HUD and the two overlay screens. DOM only, no simulation.
+// Brinefall — the HUD and the two overlay screens. DOM only, no simulation:
+// every value it shows is copied from the plain run state main.js passes in.
 
 const SLOT_DEFS = [
   { key: 'shale', name: 'Shale', swatch: 'shale' },
@@ -11,6 +12,34 @@ function formatTime(seconds) {
   const m = Math.floor(total / 60);
   const s = total % 60;
   return m + ':' + String(s).padStart(2, '0');
+}
+
+function makeSlot(def, position) {
+  const node = document.createElement('div');
+  node.className = 'slot';
+  node.setAttribute('role', 'listitem');
+
+  const top = document.createElement('div');
+  top.className = 'slot-top';
+
+  const key = document.createElement('span');
+  key.className = 'slot-key';
+  key.textContent = String(position);
+
+  const swatch = document.createElement('span');
+  swatch.className = 'swatch ' + def.swatch;
+
+  const count = document.createElement('span');
+  count.className = 'slot-count';
+  count.textContent = '0';
+
+  const name = document.createElement('span');
+  name.className = 'slot-name';
+  name.textContent = def.name;
+
+  top.append(key, swatch);
+  node.append(top, count, name);
+  return { node, count, def };
 }
 
 export class Hud {
@@ -31,15 +60,11 @@ export class Hud {
     this.endCause = document.getElementById('end-cause');
     this.endStats = document.getElementById('end-stats');
 
+    this.slotsRoot.setAttribute('role', 'list');
     this.slots = SLOT_DEFS.map((def, i) => {
-      const node = document.createElement('div');
-      node.className = 'slot';
-      node.innerHTML =
-        '<div class="slot-top"><span class="slot-key">' + (i + 1) + '</span>' +
-        '<span class="swatch ' + def.swatch + '"></span></div>' +
-        '<span class="slot-count">0</span><span class="slot-name">' + def.name + '</span>';
-      this.slotsRoot.appendChild(node);
-      return { node, count: node.querySelector('.slot-count'), def };
+      const slot = makeSlot(def, i + 1);
+      this.slotsRoot.appendChild(slot.node);
+      return slot;
     });
 
     this.last = {};
@@ -85,6 +110,7 @@ export class Hud {
       document.body.classList.toggle('flipped', state.gravity < 0);
       last.gravity = state.gravity;
     }
+
     const warnOn = state.warn > 0 && state.mode === 'play';
     if (last.warn !== warnOn) {
       this.warn.classList.toggle('on', warnOn);
@@ -109,7 +135,13 @@ export class Hud {
       const count = state.inv[slot.def.key] | 0;
       const text = String(count);
       if (slot.count.textContent !== text) slot.count.textContent = text;
-      slot.node.classList.toggle('selected', state.slot === i + 1);
+      const selected = state.slot === i + 1;
+      if (last['slot' + i] !== selected) {
+        slot.node.classList.toggle('selected', selected);
+        if (selected) slot.node.setAttribute('aria-current', 'true');
+        else slot.node.removeAttribute('aria-current');
+        last['slot' + i] = selected;
+      }
       slot.node.classList.toggle('empty', count === 0);
     }
 
@@ -131,9 +163,10 @@ export class Hud {
     this.endKicker.textContent = win ? 'Beacon lit' : 'Run over';
     this.endTitle.textContent = win ? 'The beacon answers' : 'The brine keeps you';
     this.endTitle.className = win ? 'win' : 'fall';
-    this.endCause.textContent = win
+    const cause = win
       ? 'Eight lumen carried home. The anchored island holds, and the fog below goes quiet.'
-      : info.cause + '. The run ends here; the wreck of your bridge keeps drifting.';
+      : info.cause.replace(/\.+$/, '') + '. The run ends here; the wreck of your bridge keeps drifting.';
+    this.endCause.textContent = cause;
 
     const rows = [
       ['Time', formatTime(info.elapsed)],

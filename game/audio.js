@@ -37,11 +37,13 @@ export class Sfx {
   constructor() {
     this.muted = false;
     this.ctx = null;
+    this.master = null;
     this.last = new Map();
   }
 
   mute() {
     this.muted = true;
+    if (this.master) this.master.gain.value = 0;
   }
 
   /** Call from a real key/pointer gesture; browsers refuse to start audio otherwise. */
@@ -52,8 +54,12 @@ export class Sfx {
     if (!this.ctx) {
       try {
         this.ctx = new Audio();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.9;
+        this.master.connect(this.ctx.destination);
       } catch {
         this.ctx = null;
+        this.master = null;
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -63,7 +69,7 @@ export class Sfx {
   }
 
   play(kind) {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    if (this.muted || !this.ctx || !this.master || this.ctx.state !== 'running') return;
     const notes = TONES[kind];
     if (!notes) return;
     const now = this.ctx.currentTime;
@@ -84,7 +90,7 @@ export class Sfx {
       gain.gain.exponentialRampToValueAtTime(note.g ?? 0.04, at + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, at + note.d);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.master);
       osc.start(at);
       osc.stop(at + note.d + 0.02);
     }
